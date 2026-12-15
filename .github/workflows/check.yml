@@ -1,0 +1,22 @@
+name: Checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test ledger and tariff
+        run: node test_ledger.js
+      - name: Build the dashboard
+        run: |
+          docker compose config -q
+          docker compose build elec
+      - name: Check embedded login using an offline test screen
+        run: |
+          image=$(docker compose config --images | head -1)
+          docker run --rm --network none --init --shm-size=192m --cap-drop ALL --security-opt no-new-privileges:true -i "$image" python -u - < nas/test_screen.py

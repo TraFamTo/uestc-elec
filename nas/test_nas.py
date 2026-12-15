@@ -1,0 +1,231 @@
+"""Exercise a temporary NAS against isolated data. No access to either real device."""
+from pathlib import Path
+import tempfile,os,sys,json,subprocess
+if __name__=='__main__' and len(sys.argv)==1:
+    from deploy import source
+    import common
+    def snapshot():
+        from datetime import datetime,timedelta
+        now=datetime.now(common.CN)
+        return dict(rows=[dict(kind='balance',time=(now-timedelta(hours=5-i)).strftime('%Y-%m-%dT%H:%M'),n=5000-i*25,source='portal') for i in range(4)],
+                    book=dict(rows=[],dismissed=[]),config=common.DEFAULTS.copy())
+
+def verify():
+    import server,seed,common,manual,rand0,threading,http.client,time,base64,account
+    from unittest.mock import patch
+    data=json.loads(sys.stdin.buffer.read())
+    seed.seed(data)
+    seed.seed(data)
+    assert server.rows()==data['rows'] and manual.load(server.BOOK)==data['book']
+    try:seed.seed(dict(data,rows=[]))
+    except SystemExit:pass
+    else:raise AssertionError('should refuse to replace')
+    assert server.rows()==data['rows']
+    print('verified existing readings and manual rows',len(data['rows']),len(data['book']['rows']))
+    raw=rand0.card(rand0.summary(server.DATA))
+    assert raw.mode=='1' and raw.size==(200,200) and len(raw.tobytes())==5000
+    for ip in ['127.0.0.1','localhost','8.8.8.8','10.0.0.3/a','10.10.10.128:81','10.10.010.10','10.10.10.255']:
+        assert not common.valid_display(ip)
+    server.signin.CODE=server.DATA/'vnc-code-test'
+    svc=server.Service()
+    svc.once=lambda visible:('ok',data['rows'][-1]['n'])
+    svc.config['enabled']=False
+    svc.config['display']='10.10.10.128'
+    def basic(name,pwd):return 'Basic '+base64.b64encode((name+':'+pwd).encode()).decode()
+    key=server.DATA/'dashboard.key'
+    service=server.server(('127.0.0.1',0),svc,None)
+    password=key.read_text()
+    initial=basic('elec',password)
+    assert len(password)>=24 and service.account.initial and account.Account(key).verify(initial)
+    assert not service.account.verify(basic('elec','temporary-test'))
+    assert service.account.verify(initial)
+    threading.Thread(target=service.serve_forever,daemon=True).start()
+    def call(path,d=None,auth=True,marker=True):
+        c=http.client.HTTPConnection(*service.server_address,timeout=3)
+        headers={'Content-Type':'application/json'}
+        if marker:headers['X-Elec']='1'
+        if auth:headers['Authorization']=initial if auth is True else auth
+        c.request('GET' if d is None else 'POST',path,None if d is None else json.dumps(d),headers)
+        r=c.getresponse()
+        msg=r.read()
+        c.close()
+        return r.status,msg
+    assert call('/',auth=False)[0]==401
+    assert call('/snapshot',auth=False)[0]==401
+    assert call('/dashboard.key')[0]==404
+    assert call('/history.js')[0]==404
+    assert b'nas.js' in call('/')[1]
+    for path in ('/','/school','/school.js'):
+        c=http.client.HTTPConnection(*service.server_address,timeout=3)
+        c.request('GET',path,headers={'Authorization':initial})
+        r=c.getresponse()
+        assert r.status==200
+        policy=r.getheader('Content-Security-Policy')
+        assert ("img-src 'self' data:" in policy)==(path in ('/','/school'))
+        r.read()
+        c.close()
+    svc.auth=True
+    session=json.loads(call('/signin',{})[1])
+    assert call('/signin',{})[0]==409
+    assert call('/signin/cancel',{'id':'stale'})[0]==403
+    assert not svc.screen.stopped()
+    svc.screen.sequence=1
+    svc.screen.touch-=13
+    assert svc.screen.stopped()
+    assert json.loads(call('/signin',{'replace':True})[1])['wait']
+    assert svc.screen.cancel.is_set()
+    svc.screen.finish()
+    svc.request=False
+    assert json.loads(call('/signin',{})[1])['id']!=session['id']
+    assert call('/signin/cancel',{'id':session['id']})[0]==403
+    assert call('/signin/stop',{})[0]==200 and svc.screen.cancel.is_set()
+    svc.screen.finish()
+    svc.request=False
+    print('PASS login image policy, lost tab, retry, old tab isolation and cancel')
+    assert call('/refresh',{},marker=False)[0]==403
+    state=json.loads(call('/snapshot')[1])
+    assert state['rows']==data['rows'] and state['book']==data['book']
+    assert call('/config',dict(svc.config,display='8.8.8.8'))[0]==400
+    assert call('/config',dict(svc.config,display='10.10.10.127'))[0]==200
+    if os.getenv('ELEC_UI_TEST'):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel='msedge',headless=True)
+            page=browser.new_page(http_credentials={'username':'elec','password':password})
+            page.set_default_timeout(5000)
+            base='http://127.0.0.1:'+str(service.server_port)+'/'
+            page.add_init_script("window.open=()=>{window.openCalled=true;return sessionStorage.blank?{closed:false}:null}")
+            page.goto(base)
+            page.wait_for_selector('#chart svg')
+            assert page.inner_text('#balance')==format(data['rows'][-1]['n']/100,'.2f')
+            assert page.is_visible('#schoolNotice')
+            def finish(panel):
+                panel.wait_for_selector('#schoolStatus')
+                panel.wait_for_function("()=>document.querySelector('#schoolStatus').textContent.length>0")
+                for _ in range(50):
+                    if svc.screen.active:break
+                    panel.wait_for_timeout(40)
+                assert svc.screen.active and server.signin.CODE.exists()
+                panel.click('#return')
+                page.wait_for_timeout(350)
+                assert svc.screen.cancel.is_set()
+                svc.screen.finish()
+                svc.request=False
+                assert not page.is_visible('#schoolWindow')
+            finish(page)
+            assert page.url==base and len(page.context.pages)==1 and not page.evaluate('window.openCalled')
+            page.click('#schoolNotice .primary')
+            finish(page)
+            # Exercise the direct browser branch on the local test address.
+            script=call('/signin.js')[1].replace(b"location.hostname!=='127.0.0.1'",b'true')
+            page.route('**/signin.js',lambda r:r.fulfill(body=script,content_type='application/javascript'))
+            page.goto(base)
+            finish(page)
+            assert page.evaluate('window.openCalled')
+            page.evaluate('sessionStorage.blank=1')
+            page.goto(base)
+            page.wait_for_selector('#schoolWindow',timeout=7000)
+            finish(page)
+            desktop=browser.new_page(http_credentials={'username':'elec','password':password})
+            desktop.route('**/signin.js',lambda r:r.fulfill(body=script,content_type='application/javascript'))
+            with desktop.expect_popup() as opened:desktop.goto(base)
+            tab=opened.value
+            tab.wait_for_selector('#schoolStatus')
+            assert tab.url.endswith('/school') and '云中成电' in tab.title()
+            finish(tab)
+            desktop.close()
+            print('PASS embedded login, retry, blocked and blank popup fallback, browser tab')
+            svc.auth=False
+            page.click('#settings')
+            page.click('#editAccount')
+            assert page.input_value('#accountUser')=='elec'
+            page.fill('#accountNew','test-password-1')
+            page.fill('#accountRepeat','test-password-2')
+            page.fill('#accountOld',password)
+            page.click('#accountForm .primary')
+            assert '不一致' in page.inner_text('#accountError')
+            page.click('#backPrefs')
+            assert page.input_value('#display')=='10.10.10.127'
+            page.fill('#display','10.10.10.128')
+            page.click('#prefs button.primary')
+            page.wait_for_timeout(700)
+            assert svc.config['display']=='10.10.10.128'
+            assert call('/config',dict(svc.config,display='10.10.10.127'))[0]==200
+            page.click('#add')
+            page.fill('#value','1')
+            page.fill('#time','2026-12-01T12:00')
+            page.click('#form button[type=submit]')
+            page.wait_for_selector('#modal',state='hidden')
+            page.reload()
+            page.wait_for_selector('#chart svg')
+            assert page.evaluate("mine.find(r=>r.time==='2026-12-01T12:00').n")==100
+            browser.close()
+            print('PASS NAS browser dashboard, settings and reload')
+        state=json.loads(call('/snapshot')[1])
+    mark={'revision':state['revision'],'book':dict(state['book'],dismissed=['sample'])}
+    assert call('/manual',mark)[0]==200 and call('/manual',mark)[0]==409
+    with patch('rand0.cast',return_value='投屏已发送') as mock:
+        threading.Thread(target=svc.run,daemon=True).start()
+        assert call('/refresh',{})[0]==200
+        def wait(count):
+            for _ in range(100):
+                if mock.call_count==count:break
+                time.sleep(.03)
+            assert mock.call_count==count
+        wait(1)
+        mock.assert_called_once_with('10.10.10.127',server.DATA)
+        assert call('/config',dict(svc.config,enabled=True))[0]==200
+        wait(2)
+        assert svc.next and svc.next>time.time() and not svc.auth
+        svc.once=lambda visible:('error',None)
+        with svc.lock:
+            svc.request=True
+            svc.lock.notify()
+        time.sleep(.3)
+        assert mock.call_count==2
+        print('PASS: HTTPS handler auth, POST checks, conflicts, manual + scheduled cast, error skip')
+        before=server.rows()
+        with patch('rand0.cast_expired',return_value='登录提醒已发送') as expired:
+            svc.once=lambda visible:('login',None)
+            with svc.lock:
+                svc.next=time.time()-.5
+                svc.lock.notify()
+            for i in range(200):
+                if expired.call_count:break
+                time.sleep(.01)
+            expired.assert_called_once_with('10.10.10.127')
+            assert svc.auth and svc.next>time.time() and server.rows()==before
+            assert json.loads(call('/snapshot')[1])['auth']
+            svc.once=lambda visible:('ok',before[-1]['n'])
+            assert call('/signin',{})[0]==200
+            wait(3)
+            assert not svc.auth and not svc.screen.active and not server.signin.CODE.exists()
+            assert len(rand0.expired_card().tobytes())==5000
+            print('PASS expiry alert, interval retry, no false debit, successful sign-in')
+        assert call('/account',dict(username='test',current='wrong',password='different-test'))[0]==403
+        assert call('/account',dict(username='test',current=password,password='different-test'))[0]==200
+        assert call('/snapshot')[0]==401
+        updated=basic('test','different-test')
+        assert call('/snapshot',auth=updated)[0]==200
+        assert call('/account',dict(username='other',current='different-test',password=''),auth=updated)[0]==200
+        assert call('/snapshot',auth=updated)[0]==401
+        assert 'different-test' not in (server.DATA/'account.json').read_text()
+        assert not key.exists()
+        restored=account.Account(key)
+        assert restored.verify(basic('other','different-test')) and not restored.verify(initial)
+        print('PASS initial account, edits, immediate revocation and persistence')
+        service.shutdown()
+
+if __name__=='__main__':
+    if len(sys.argv)>1:
+        assert Path(os.environ['ELEC_DATA']).resolve()==Path.cwd()/'testdata'
+        verify()
+    else:
+        with tempfile.TemporaryDirectory(prefix='elec-nas-test-') as d:
+            folder=Path(d).resolve()
+            for name,buf in source().items():(folder/name).write_bytes(buf)
+            (folder/'test_nas.py').write_bytes(Path(__file__).read_bytes())
+            (folder/'testdata').mkdir()
+            proc=subprocess.run([sys.executable,'-X','utf8','test_nas.py','child'],cwd=d,
+                    env={**os.environ,'ELEC_DATA':str(folder/'testdata')},input=json.dumps(snapshot()).encode(),timeout=60)
+            sys.exit(proc.returncode)

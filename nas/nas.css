@@ -1,0 +1,27 @@
+#schoolNotice{background:#fff5df;color:#633e10;display:flex;align-items:center;justify-content:space-between;border:1px solid #ebd4a1;padding:16px 20px;margin-top:20px;gap:12px;border-radius:14px}
+#schoolNotice strong{font-size:18px;margin:0 0 5px}#schoolNotice button{white-space:nowrap}
+#schoolWindow{width:min(1180px,97vw);max-height:96vh;padding:12px}
+#schoolScreen{width:100%;height:min(76vh,815px);background:#f1f5f3}
+@media(max-width:600px){nav{padding:0 8px;gap:4px}.brand{font-size:14px;gap:5px}.brand svg{width:23px}.tabs{width:100%;justify-content:space-around}.tabs button{padding:7px 6px}button{padding:7px 6px}.heading{align-items:flex-start;flex-direction:column}#status{white-space:normal}#schoolNotice{font-size:13px;padding:10px}article{padding:12px}#left{font-size:21px}#schoolScreen{height:65vh}#preferences{width:94vw}}
+
+
+#defaultNotice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;border:1px solid #efd1a0;background:#fff7e8;color:#84480e;border-radius:13px;margin-top:16px}
+#defaultNotice button{color:#7b460d;white-space:nowrap}
+#editAccount{color:#126956;margin:14px 0 0;width:100%;background:#f2f8f6}
+#accountError{color:#a84b29;min-height:1.2em}
+#accountDialog{max-height:94vh;overflow:auto}
+#accountDialog p{margin:10px 0 0}
+#accountDialog label{margin-top:12px}
+#schoolPage main{max-width:1300px;margin:auto}
+#schoolPage #schoolScreen{height:calc(100dvh - 142px);min-height:250px;background:#15322f;border-radius:12px;overflow:hidden}
+#schoolPage .heading{flex-direction:row;align-items:center;flex-wrap:wrap}
+#schoolPage h1{font-size:21px}
+
+.schoolActions{display:flex;gap:8px;flex-wrap:wrap}#schoolScreen[hidden]{display:none!important}#schoolStatus{min-height:22px}
+
+#schoolWindow .heading{margin:2px 0 6px;flex-direction:row;align-items:center;flex-wrap:wrap}
+#schoolWindow h1{font-size:20px}
+#schoolWindow #schoolStatus{margin:8px 0}
+#schoolWindow #schoolScreen{height:min(76vh,815px);border-radius:10px;background:#15322f;overflow:hidden}
+#schoolNotice .schoolActions{justify-content:flex-end}
+@media(max-width:600px){#schoolNotice{align-items:flex-start;flex-direction:column}#schoolWindow h1{font-size:16px}#schoolWindow{padding:8px}}
