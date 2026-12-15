@@ -1,0 +1,23 @@
+services:
+  elec:
+    image: uestc-elec:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    shm_size: 192m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    environment:
+      ELEC_EXTERNAL_PORT: "${ELEC_PORT:-18443}"
+      ELEC_IP: "${ELEC_IP:-127.0.0.1}"
+    ports:
+      - "${ELEC_IP:-127.0.0.1}:${ELEC_PORT:-18443}:8443"
+    volumes:
+      - ledger:/data
+      - school:/profile
+volumes:
+  ledger:
+  school:

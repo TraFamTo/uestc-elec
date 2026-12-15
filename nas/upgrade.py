@@ -1,0 +1,142 @@
+"""Install dashboard changes, reuse the NAS volumes, and check the actual service."""
+import base64,hashlib,json,secrets,shlex,zlib
+from deploy import source,pack,snapshot,connection_checks,runtime as runtime_source
+from connect import BASE,ssh
+from sync import MERGE
+import build
+
+CHECK="""from server import *
+import socket
+for i in range(45):
+    if PASS.exists() or (DATA/'account.json').exists():
+        try:
+            ctx=ssl.create_default_context(cafile=str(DATA/'dashboard.crt'))
+            with socket.create_connection((os.getenv('ELEC_BIND','127.0.0.1'),int(os.getenv('ELEC_PORT','8443'))),3) as sock:
+                with ctx.wrap_socket(sock,server_hostname='__LAN_IP__') as conn:
+                    conn.sendall(b'GET / HTTP/1.0\\r\\nHost: __LAN_IP__\\r\\n\\r\\n')
+                    if b'401 Unauthorized' in conn.recv(512):break
+        except OSError:pass
+    time.sleep(1)
+else:raise SystemExit('Dashboard not ready')
+print('READY')
+for i in range(70):
+    f=DATA/'refresh.result'
+    if f.exists() and time.time()-f.stat().st_mtime < 75:
+        r=json.loads(f.read_text())
+        print('STATUS refresh='+r['result']+' display='+('sent' if r['cast'].endswith('已发送') else 'unsent'))
+        break
+    time.sleep(1)
+"""
+
+LOOP_CHECK="""import ssl,socket
+ctx=ssl.create_default_context(cafile='/check/dashboard.crt')
+for target in ['127.0.0.1','__LAN_IP__']:
+    with socket.create_connection((target,18443),5) as s:
+        with ctx.wrap_socket(s,server_hostname=target) as tls:
+            tls.sendall(b'GET / HTTP/1.0\\r\\nHost: '+target.encode()+b':18443\\r\\n\\r\\n')
+            assert b'401 Unauthorized' in tls.recv(512)
+            print('STATUS '+('loopback' if target.startswith('127.') else 'lan')+'=ok')
+"""
+def package(data):
+    payload={'image.tar.gz':pack(source()),
+             'merge.dat':base64.b64encode(zlib.compress(json.dumps(data).encode())),
+             'seed.json':json.dumps(data).encode(),
+             'runtime':runtime_source()}
+    local=BASE/'wheels.local.arm64'
+    wheels={p.name:p.read_bytes() for p in local.glob('*.whl')}
+    if len(wheels)==5 and all(any(k in n.lower() for n in wheels) for k in ['playwright','pillow','greenlet','pyee','typing_extensions']):
+        runtime=payload['runtime'].decode()
+        runtime=runtime[:runtime.index(' && rm -rf /var/lib/apt/lists/*')]+""" && rm -rf /var/lib/apt/lists/*
+COPY *.whl /tmp/wheels/
+RUN pip install --no-index --find-links=/tmp/wheels playwright==1.58.0 pillow==11.3.0
+"""+runtime[runtime.index('RUN useradd'):]
+        payload['runtime']=pack(dict(wheels,Dockerfile=runtime.encode()))
+    return payload
+
+def install(data,parts,web_only=False):
+    checks=''.join(hashlib.sha256(v).hexdigest()+'  '+k+'\n' for k,v in parts.items())
+    verify=shlex.quote(checks)
+    script="""set -e
+printf '%s' """+verify+""" | sha256sum -c -
+if ! sudo docker image inspect uestc-elec-runtime:2 >/dev/null 2>&1; then
+    sudo docker build --network=host -t uestc-elec-runtime:2 - < runtime
+fi
+echo RUNTIME_OK
+sudo docker build --network none -t uestc-elec:4 - < image.tar.gz
+echo IMAGE_OK
+sudo docker run --rm --network none --init --shm-size=192m --cap-drop ALL --security-opt no-new-privileges:true -i uestc-elec:4 python -u - < test_screen.py
+sudo docker network inspect uestc-elec-net >/dev/null 2>&1 || sudo docker network create uestc-elec-net
+""" + connection_checks('uestc-elec-net','APP') + """ | tee net.result
+grep -q APP_SCHOOL_OK net.result || { echo UNREACHABLE; exit 44; }
+old=0
+backup=uestc-elec-prelogin-"""+secrets.token_hex(3)+"""
+if sudo docker inspect --type container uestc-elec >/dev/null 2>&1; then
+    image=$(sudo docker inspect -f '{{.Config.Image}}' uestc-elec)
+    case "$image" in uestc-elec:1|uestc-elec:2|uestc-elec:3|uestc-elec:4) ;; *) echo EXISTS; exit 10;; esac
+    sudo docker stop -t 20 uestc-elec
+    sudo docker rename uestc-elec "$backup"
+    old=1
+fi
+rollback(){
+    if [ "$old" = 1 ]; then
+        echo ROLLBACK
+        if sudo docker inspect --type container uestc-elec >/dev/null 2>&1; then
+            sudo docker stop uestc-elec
+            sudo docker rename uestc-elec "$backup-failed"
+        fi
+        sudo docker rename "$backup" uestc-elec
+        sudo docker start uestc-elec
+    fi
+}
+trap rollback EXIT
+if ! sudo docker run --network none --rm -v uestc-elec-data:/data uestc-elec:4 test -f /data/history.js; then
+    sudo docker run --network none --rm -i -v uestc-elec-data:/data uestc-elec:4 python seed.py <seed.json
+fi
+sudo docker run --network none --rm -i -v uestc-elec-data:/data uestc-elec:4 python -c """+shlex.quote(MERGE)+""" <merge.dat
+sudo docker run -d --network uestc-elec-net --name uestc-elec --restart unless-stopped --init --shm-size=192m --cap-drop ALL --security-opt no-new-privileges:true -v uestc-elec-data:/data -v uestc-elec-school:/profile -p 127.0.0.1:18443:8443 -e ELEC_IP=__LAN_IP__ -p __LAN_IP__:18443:8443 -p 127.0.0.1:16080:6080 uestc-elec:4
+echo STARTED
+sudo docker exec uestc-elec python -c """+shlex.quote(CHECK)+"""
+sudo docker run --rm --network host --cap-drop ALL -v uestc-elec-data:/check:ro uestc-elec:4 python -c """+shlex.quote(LOOP_CHECK)+"""
+trap - EXIT
+"""
+
+    if not web_only:return script
+    script=script[:script.index('if ! sudo docker image inspect')]+"""sudo docker image inspect uestc-elec-runtime:2 >/dev/null
+sudo docker inspect --type container uestc-elec >/dev/null
+sudo docker exec uestc-elec python -c 'import server; assert server.DATA.joinpath("history.js").is_file()'
+"""+script[script.index('echo RUNTIME_OK'):]
+    script=script[:script.index('if ! sudo docker run --network none')]+script[script.index('sudo docker run -d --network uestc-elec-net'):]
+    return script.replace('echo STARTED',"""echo STARTED
+sleep 2
+sudo docker exec uestc-elec python -c 'import server,account; a=account.Account(server.PASS); print("STATUS account=initial" if a.initial else "STATUS account=custom"); print("STATUS nas=%d manual=%d"%(len(server.rows()),len(server.manual.load(server.BOOK)["rows"])))'
+""")
+
+def main(web_only=False):
+    build.REPORT=BASE/('web.local.log' if web_only else 'upgrade.local.log')
+    build.REPORT.write_text('starting\n',encoding='utf8')
+    args=ssh()
+    data=None if web_only else snapshot()
+    parts={'image.tar.gz':pack(source())} if web_only else package(data)
+    parts['test_screen.py']=(BASE/'test_screen.py').read_bytes()
+    target='/tmp/uestc-elec-'+secrets.token_hex(12)
+    parts['install.sh']=install(data,parts,web_only).replace('__LAN_IP__',args[-1]).encode()
+    fingerprint=hashlib.sha256(parts['install.sh']).hexdigest()
+    run="cd "+target+" && (trap 'rm -f image.tar.gz merge.dat seed.json runtime install.sh net.result test_screen.py; cd /; rmdir "+target+"' EXIT; echo '"+fingerprint+"  install.sh' | sha256sum -c - && sh install.sh)"
+    send="umask 077; mkdir "+target+" && cd "+target+" && tar xzf - || exit 1; echo UPLOADED; if sudo -n docker version >/dev/null 2>&1; then "+run+"; else echo NEED_TTY; exit 43; fi"
+    print('只更新看板代码，保留 NAS 数据卷。' if web_only else '上传受限项目文件和电费快照，可能需要等待几分钟。')
+    code=build.admin(send,args,pack(parts))
+    if code==43:
+        print('需要交互式 sudo，请按提示登录。')
+        code=build.admin(run,args)
+    if code==0 and web_only:print(f'更新完成，请刷新看板 https://{args[-1]}:18443/')
+    if code==0 and not web_only:
+        print('部署完成，下一次 SSH 登录仅在本窗口显示看板地址和访问口令。请勿截图。')
+        import subprocess
+        subprocess.call(args[:1]+['-tt']+args[1:]+["echo n | sudo docker exec -i uestc-elec python login.py"])
+        print('请输入看板账号，在看板内点击重新登录，使用学校的认证页面。')
+    return code
+
+if __name__=='__main__':
+    import sys
+    try:raise SystemExit(main('--web-only' in sys.argv))
+    finally:input('按回车关闭窗口。')

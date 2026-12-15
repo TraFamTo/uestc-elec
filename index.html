@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' qrc:; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>宿舍电费 · 清水河</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="history.js"></script><script defer src="state.js"></script><script defer src="ledger.js"></script><script defer src="tariff.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<header><nav><div class="brand"><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#163e38"/><path fill="#c7f784" d="M20 4 8 20h9l-2 12 13-18h-9z"/></svg>宿舍电费</div><span class="campus">电子科技大学 · 清水河</span><span class="spacer"></span><button id="mode"></button><button hidden id="settings">设置</button><button hidden id="refresh">↻ 刷新余额</button><button class="primary" id="add">＋ 记一笔</button></nav></header>
+<main>
+<div class="heading"><h1><span id="room">我的</span> 宿舍</h1><span id="status"></span></div>
+<section class="cards">
+<article class="hero"><div>最新余额 <small>元</small></div><strong id="balance"></strong><div id="asof"></div></article>
+<article><div>日均电费 <small>元 / 天</small></div><strong id="avg"></strong><div id="period"></div></article>
+<article><div>时均电费 <small>元 / 小时</small></div><strong id="hourly"></strong><div id="perHour"></div></article>
+<article><div>预计可用</div><strong id="left"></strong><div id="forecast"></div></article>
+</section>
+<section class="panel">
+<div class="bar"><div class="tabs" id="tabs"><button data-view="balances">余额走势</button><button data-view="intervals">区间电费</button><button data-view="energy">用电量</button><button data-view="usage">手录度数</button></div>
+<select id="range" aria-label="显示范围"><option value="0.25">近 6 小时</option><option value="1">近 24 小时</option><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option><option value="0">全部记录</option><option value="-1">自选日期</option></select></div>
+<div id="energySummary"></div><div id="dates" hidden><input aria-label="开始日期" type="date" id="from"> 至 <input aria-label="截止日期" type="date" id="to"></div><div id="cashLegend" hidden><span class="debit">− 扣费</span><label><input type="checkbox" id="withCredits" checked><span class="paid">+ 充值及补贴</span></label></div><div id="chart"></div><div id="hint"></div><div id="inflows" hidden></div>
+</section>
+<section class="panel">
+<div class="bar"><h2>用电记录</h2><div><input hidden type="file" id="file" accept=".csv,text/csv"><button id="import">导入 CSV</button><button id="export">导出 CSV</button></div></div>
+<div class="scroll"><table><thead><tr><th>北京时间</th><th>类型</th><th>数值</th><th>区间电费</th><th>估算用电</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<button id="more" hidden>查看更多</button>
+</section>
+<footer id="storageNote">浏览器版的手动记录仅保存在当前浏览器。建议定期导出 CSV 备份。</footer>
+</main>
+<dialog id="modal"><form id="form">
+<div class="bar"><h2 id="title">添加记录</h2><button type="button" id="cancel" aria-label="关闭">✕</button></div>
+<label>记录类型<select id="kind"><option value="balance">电费余额（元）</option><option value="credit">充值或补贴（元）</option><option value="usage">每日用电量（度）</option></select></label>
+<label>记录时间（北京时间）<input required id="time" type="datetime-local"></label>
+<label><span id="field">余额（元）</span><input required id="value" inputmode="decimal" autocomplete="off"></label>
+<p id="help"></p><p id="error" role="alert"></p>
+<button class="primary" type="submit">保存到我的记录</button>
+</form></dialog>
+<dialog id="preferences"><form id="prefs">
+<div class="bar"><h2>采集设置</h2><button type="button" id="closeprefs">关闭</button></div>
+<label>宿舍号（仅用于显示）<input id="roomName" maxlength="20" required></label>
+<label>采集间隔（分钟）<input id="minutes" type="number" min="5" max="1440" step="1" required></label>
+<label>RAND 0 投屏 IP（留空关闭）<input id="display" type="text" inputmode="decimal" maxlength="15" placeholder="留空关闭投屏"></label>
+<p>刷新成功后发送余额、日均和预计可用时长。仅在可信局域网使用。</p>
+<label class="check"><input type="checkbox" id="enabled">启用自动采集</label>
+<label class="check"><input type="checkbox" id="prompt">登录过期时弹出学校登录页</label>
+<label>低余额提醒（元，填 0 关闭）<input type="number" min="0" max="9999" id="threshold" step="0.01" required></label>
+<p>只查询当前学校账号绑定的宿舍。关闭主窗口后仍在托盘运行，右键托盘图标可退出。未设置开机启动。</p>
+<button class="primary">保存设置</button>
+</form></dialog>
+</body></html>

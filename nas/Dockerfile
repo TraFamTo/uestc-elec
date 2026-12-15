@@ -1,0 +1,6 @@
+FROM uestc-elec-runtime:2
+WORKDIR /app
+COPY . /app/
+USER elec
+RUN python -c "from PIL import ImageFont; ImageFont.truetype('/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',18); import server,collector,rand0" && test -f /usr/share/novnc/vnc.html
+CMD ["python","server.py"]
