@@ -76,7 +76,8 @@ function render(){
   // A catch-up sample owns the whole interval since the last success,
   // including an interval starting before the chosen window.
   const filtered=intervals.filter(r=>stamp(r.time)>=cutoff&&stamp(r.time)<until);
-  const {days,skipped,avg,extra,left,spent}=Ledger.summary(filtered,last,credits);
+  const {skipped,spent}=Ledger.summary(filtered);
+  const {avg,extra,left,hours,shift,sparse}=Ledger.forecast(intervals,last,credits);
   const energy=filtered.map(r=>usageByTime.get(r.time)).filter(Boolean);
   const total=energy.reduce((sum,q)=>sum+q.kwh,0);
   const partial=energy.some(q=>q.partial);
@@ -86,11 +87,13 @@ function render(){
   $('energySummary').hidden=view==='usage';
   const byTime=new Map(intervals.map(r=>[r.time,r]));
   const pending=filtered.filter(r=>r.candidate);
-  const hours=days*24;
-  const ready=days>0;
-  const tentative=ready&&(hours<24||energy.length<3);
+  const ready=avg!==null;
+  const tentative=ready&&sparse;
   const warning='样本较少，估算可能不准';
-  const basis=tentative?warning:ready?'按 '+hours.toFixed(1)+' 小时估算':'需要两条有效余额';
+  const basis=!ready?'暂无有效扣费区间':tentative?warning:
+    shift?'用电明显'+(shift>0?'上升':'下降')+'，已提高近期权重':
+    hours===168?'近 7 天加权平均':'加权平均 · 有效 '+hours.toFixed(1)+' 小时';
+  $('period').title=$('perHour').title='从最新余额回看 7 天，按有效时长加权，不随图表范围变化。';
   $('hourly').textContent=ready?(avg/2400).toFixed(3):'—';
   $('perHour').textContent=basis;
   $('balance').textContent=last?money(last.n):'—';

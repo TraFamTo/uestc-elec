@@ -92,20 +92,78 @@ const Ledger = (() => {
     }
     return {all,balances,usage,credits,intervals,posted};
   }
-  function summary(intervals,last,credits=[],asOf=Date.now()){
+  function summary(intervals){
     let days=0,spent=0,skipped=0;
     for(const r of intervals){
       if(r.cost===null){skipped++;continue}
       days+=r.days;
       spent+=r.cost;
     }
-    const avg=days?spent/days:null;
+    return {days,spent,skipped};
+  }
+  // Anchor to the last actual reading. Split elapsed time for forecasting only;
+  // the ledger and charts keep each original interval, including catch-up samples.
+  function forecast(intervals,last,credits=[],asOf=Date.now()){
+    const weights=[40,25,15,8,5,4,3], half=day/2;
+    const end=last?stamp(last.time):0;
+    const bins=Array.from({length:weights.length*2},()=>({ms:0,cost:0}));
+    let count=0, longGap=false, shared=null;
+    for(let i=intervals.length-1;i>=0;i--){
+      const r=intervals[i], finish=stamp(r.time);
+      if(finish<=end-weights.length*day)break;
+      if(r.cost===null)continue;
+      const start=stamp(r.start), len=finish-start;
+      if(len<=0||start>=end)continue;
+      count++;
+      if(finish>end-day&&len>half)longGap=true;
+      const from=Math.max(0,end-finish), to=Math.min(end-start,weights.length*day);
+      if(from<half&&to>half)shared={duration:[half-from,to-half],rate:r.cost/len};
+      for(let j=Math.floor(from/half);j*half<to;j++){
+        const ms=Math.min(to,(j+1)*half)-Math.max(from,j*half);
+        bins[j].ms+=ms;
+        bins[j].cost+=r.cost*ms/len;
+      }
+    }
+    // Compare like hours to avoid mistaking the day/night cycle for a shift.
+    // Require a full day and at least two days of matching baseline coverage.
+    function change(offset){
+      const recent=bins[offset];
+      if(longGap||recent.ms!==half)return 0;
+      let ms=0,cost=0;
+      for(let j=offset+2;j<bins.length;j+=2){
+        ms+=bins[j].ms;
+        cost+=bins[j].cost;
+      }
+      if(ms<2*half)return 0;
+      const baseline=cost*half/ms;
+      const direction=recent.cost>1.5*baseline+1e-8?1:recent.cost<0.5*baseline-1e-8?-1:0;
+      // A single spike straddling the midpoint must not count as two signals.
+      if(direction&&shared){
+        const overlap=shared.duration[offset];
+        const remaining=recent.cost-shared.rate*overlap;
+        if(direction*(remaining-baseline*(1-overlap/half))<=1e-8)return 0;
+      }
+      return direction;
+    }
+    const trend=change(0);
+    const shift=trend===change(1)?trend:0;
+    let elapsed=0, weightedCost=0, weightedMs=0;
+    for(const [i,b] of bins.entries()){
+      const weight=weights[Math.floor(i/2)];
+      elapsed+=b.ms;
+      weightedCost+=b.cost*weight;
+      weightedMs+=b.ms*weight;
+    }
+    let avg=weightedMs?weightedCost*day/weightedMs:null;
+    // For a complete week this changes the latest day's share from 40% to 70%.
+    // With missing history, never reduce its already normalized share.
+    if(shift)avg=(avg+bins[0].cost+bins[1].cost)/2;
     // Only add known deposits strictly after the last sample. Once a new
     // sample includes them they are accounted for by the balance itself.
     const extra=last?credits.filter(r=>r.time>last.time&&stamp(r.time)<=asOf)
       .reduce((sum,r)=>sum+r.n,0):0;
     const left=last&&avg>0?Math.max(0,(last.n+extra)/avg):null;
-    return {days,spent,skipped,avg,extra,left};
+    return {avg,extra,left,shift,hours:elapsed/3600000,sparse:elapsed<day||count<3};
   }
   function extract(s){
     if(s.includes('剩余电费'))s=s.slice(s.indexOf('剩余电费'));
@@ -113,6 +171,6 @@ const Ledger = (() => {
     if(hits.length!==1|| (hits[0][2]&&hits[0][2]!=='元')) throw Error('未找到唯一的金额余额，请核对并填写金额');
     return hits[0][1];
   }
-  return {day,stamp,local,labels,row,key,analyse,summary,extract};
+  return {day,stamp,local,labels,row,key,analyse,summary,forecast,extract};
 })();
 if(typeof module!=='undefined') module.exports=Ledger;

@@ -167,6 +167,17 @@ assert js("$('period').textContent.includes('样本较少')&&$('energySummary').
 assert js("!$('price')&&plotted.length===1&&Math.abs(plotted[0].v-0.25/0.5224)<1e-6")
 separate()
 print('PASS: 15-minute forecast, zero cost, tier conversion and small sample warning')
+js("""window.elecHistory=Array.from({length:169},(_,i)=>({
+  kind:'balance',time:local(Date.now()-(168-i)*day/24),
+  n:50000-20*Math.min(144,i)-60*Math.max(0,i-144)
+}));view='balances';render()""")
+for span in ('0','0.25','30'):
+    js("$('range').value='"+span+"';render()")
+    assert js("$('avg').textContent==='11.52'&&$('hourly').textContent==='0.480'&&$('left').textContent==='39天16小时'")
+    assert js("$('period').textContent.includes('上升')")
+    assert js("plotted.length") == (6 if span=='0.25' else 169)
+print('PASS: forecast remains independent of chart range')
+js("view='energy';render()")
 js("""openForm();$('value').value='62.35';window.savedView=window.saveView();$('modal').close();view='balances';render();restoreView(JSON.parse(window.savedView));render()""")
 wait(300)
 assert js("view==='energy'&&$('modal').open&&$('value').value==='62.35'")

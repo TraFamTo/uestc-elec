@@ -7,13 +7,12 @@ function stats({rows,book,asOf}){
   const last=balances.at(-1);
   if(!last)throw Error('no readings');
   const time=asOf??Date.now();
-  const valid=intervals.filter(r=>Ledger.stamp(r.time)>=time-30*Ledger.day);
-  const {avg,left,days}=Ledger.summary(valid,last,credits,time);
+  const {avg,left,sparse,shift}=Ledger.forecast(intervals,last,credits,time);
   const hours=left===null?null:Math.round(left*24);
   return {balance:(last.n/100).toFixed(2),date:last.time.slice(5).replace('T',' '),
     daily:avg===null?'暂无':(avg/100).toFixed(2)+' 元',
     remaining:hours===null?'暂无估算':Math.floor(hours/24)+'天'+hours%24+'小时',
-    sparse:days<1||valid.filter(r=>r.cost!==null).length<3};
+    sparse,shift};
 }
 function send(ip,bytes){
   if(bytes.length!==5000)throw Error('wrong frame length');
