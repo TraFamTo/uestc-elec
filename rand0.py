@@ -44,7 +44,10 @@ def card(s):
     draw.line((9,141,190,141),fill=0)
     label('可用',11,162,38,17)
     label(s['remaining'],188,162,132,23,'right',True)
-    label('样本较少 · 仅供参考' if s['sparse'] else '近30天日均 · 预计可用',100,190,184,12,'center')
+    note='近7天加权 · 预计可用'
+    if s['sparse']:note='样本较少 · 仅供参考'
+    elif s.get('shift'):note=('用电上升' if s['shift']>0 else '用电下降')+' · 近期加权'
+    label(note,100,190,184,12,'center')
     return image.point(lambda v:255 if v>=160 else 0,'1')
 
 def expired_card():
