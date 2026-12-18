@@ -10,9 +10,10 @@ def runtime():
 
 def source():
     files={name:(ROOT/name).read_bytes() for name in
-           ['common.py','manual.py','portal.py','ledger.js','app.js','tariff.js','style.css','rand0.py','rand0.js']}
+           ['common.py','manual.py','portal.py','ledger.js','app.js','tariff.js','style.css','rand0.py','rand0.js',
+            'quote_schedule.py','quote_api.py','quote_store.py','quote_worker.py','quote_card.py','quote_ui.js']}
     files.update({name:(BASE/name).read_bytes() for name in
-                 ['Dockerfile','server.py','login.py','collector.py','seed.py','nas.js','signin.py','signin.js','school.js','school.html','account.py','account.js']})
+                 ['Dockerfile','server.py','login.py','collector.py','seed.py','nas.js','signin.py','signin.js','school.js','school.html','account.py','account.js','quote_service.py','quote_crypto.js']})
     html=(ROOT/'index.html').read_text(encoding='utf8')
     html=html.replace('<script defer src="history.js"></script><script defer src="state.js"></script>','<script defer src="signin.js"></script><script defer src="account.js"></script><script defer src="nas.js"></script>')
     html=html.replace("connect-src 'none'","connect-src 'self'").replace(' qrc:','')

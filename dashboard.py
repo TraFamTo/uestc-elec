@@ -31,6 +31,7 @@ class Window(QWebEngineView):
 
 class Dashboard(QObject):
     changed=Signal(str)
+    quoteChanged=Signal(str)
     incoming=Signal(dict)
     def __init__(self,app,test=False):
         super().__init__()
@@ -49,6 +50,8 @@ class Dashboard(QObject):
         self.previous=None
         self.restore=None
         self.busy=False
+        self.quote_status={}
+        self.school={}
         self.win=Window()
         self.win.keepView=not test
         self.win.setWindowTitle('宿舍电费 · 清水河')
@@ -84,7 +87,7 @@ class Dashboard(QObject):
         return self.packet(True)
 
     def packet(self,full=False):
-        data=dict(config=self.config,busy=self.busy,state=self.state)
+        data=dict(config=self.config,busy=self.busy,state=self.state,**self.school)
         stamp=HISTORY.stat().st_mtime_ns if HISTORY.exists() else 0
         if full:
             data['book']=self.book
@@ -102,9 +105,13 @@ class Dashboard(QObject):
             self.win.close()
         elif packet.get('action')=='show':
             self.show()
+        elif 'quote' in packet:
+            self.quote_status=packet['quote']
+            self.quoteChanged.emit(self.quoteSnapshot())
         elif 'config' in packet:
             if packet.get('view'):self.restore=packet['view']
             self.state=packet['state']
+            self.school=packet.get('school',{})
             self.config=packet['config']
             self.busy=packet['busy']
             self.changed.emit(self.packet())
@@ -113,6 +120,19 @@ class Dashboard(QObject):
         try:
             for packet in messages():self.incoming.emit(packet)
         finally:self.incoming.emit(dict(action='quit'))
+
+    @Slot(result=str)
+    def quoteSnapshot(self):
+        return json.dumps(self.quote_status,ensure_ascii=False)
+
+    @Slot(str)
+    def schoolCommand(self,action):
+        if not self.test and action in ('reauth','cancelLogin'):send(action=action)
+
+    @Slot(str)
+    def quoteAction(self,payload):
+        if not self.test and len(payload)<4096:
+            send(action='quote',cmd=json.loads(payload))
 
     @Slot(str,result=str)
     def saveManual(self,payload):

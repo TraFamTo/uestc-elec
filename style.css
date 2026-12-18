@@ -67,3 +67,50 @@ tr.recharge td button:last-child:not(.review){margin-left:6px;color:#705838}
 #left{font-size:clamp(24px,3vw,32px);line-height:47.5px;white-space:nowrap}
 #left.compact{font-size:clamp(18px,2.3vw,25px)}
 @media(max-width:920px){#left{line-height:32.5px}}
+
+.heading:has(#qBadge){flex-wrap:wrap}
+#qBadge{margin-left:auto;border:0;font-size:13px;padding:6px 11px}
+#qBadge.valid{color:#106249;background:#dfefe8}
+#qBadge.invalid{color:#aa3927;background:#ffe9e3}
+#qBadge.unknown,#qState.attention{color:#895612;background:#fff4de}
+#openQuote{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:15px;color:#126956;font-weight:600;background:#f1f8f5}
+#openQuote span{font-size:20px}
+#quoteDialog{width:min(558px,96%);max-height:92vh;overflow:auto}
+#quoteDialog label{margin:0;font-size:13px}
+#quoteDialog p,#qBattery,#qHistory{font-size:12px;line-height:1.65;color:#607771;margin:8px 0}
+#quoteDialog button{font-size:13px;padding:8px 12px}
+#quoteDialog input:not([type=checkbox]),#quoteDialog select{margin:0;padding:9px;min-width:0;font-size:14px}
+#quoteDialog select{margin-top:6px}
+#qState{background:#ebf6ef;color:#155c49;border-radius:10px;padding:11px 14px;margin:15px 0;font-size:13px;line-height:1.6}
+#qClear{border:none;color:#ac4835}
+.qRow,.qMinutes{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.qRow{margin:10px 0;white-space:nowrap}
+.qMinutes input{width:76px}
+.qGrid{display:grid;grid-template-columns:1fr 1.2fr;gap:12px;margin:16px 0 12px}
+.qGrid label{min-width:0}
+.qDivider,#qTiming{border-top:1px solid #dfe8e4;margin-top:16px;padding-top:6px}
+#qTiming summary{cursor:pointer;padding:9px 0;color:#166957;font-weight:600;font-size:13px}
+#quoteDialog input:focus,#quoteDialog select:focus{outline:2px solid #67b49d;outline-offset:1px}
+#quoteDialog input:disabled,#display:disabled{background:#f5f7f6}
+main>.heading{flex-wrap:wrap}
+#schoolTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}
+#schoolTools button{padding:7px 10px;font-size:13px}
+#schoolState{font-size:13px;padding:5px 10px;border-radius:8px;line-height:1.7;color:#86560b;background:#fff1cb}
+#schoolState[data-session="valid"]{color:#166957;background:#e0efe8}
+#schoolState[data-session="expired"],#collectionLog li[data-result="error"] span:nth-child(3){color:#a43c22;background:#fff0e9}
+#collectionLog{width:min(730px,95vw);max-height:85vh;overflow:hidden}
+#collectionLog h2{margin-right:auto}
+#collectionLog p{margin:12px 0}
+#collectionLog ol{list-style:none;padding:0;margin:0;max-height:58vh;overflow:auto}
+#collectionLog li{display:grid;grid-template-columns:148px 72px 1fr 66px;gap:10px;border-top:1px solid #e4ebe8;align-items:center;padding:12px 2px;font-size:13px;font-variant-numeric:tabular-nums}
+#collectionLog li span:first-child,#collectionLog li span:last-child{color:#61746e}
+#collectionLog li span:last-child{text-align:right}
+#collectionLog li[data-result="ok"] span:nth-child(3){color:#126956}
+@media(max-width:720px){#schoolTools{justify-content:flex-start;gap:6px}#collectionLog li{grid-template-columns:1fr auto auto;gap:6px}#collectionLog li span:nth-child(3){grid-row:2;grid-column:1/-1}}
+@media(max-width:600px){#schoolNotice{align-items:flex-start;flex-direction:column}#schoolWindow h1{font-size:16px}#schoolWindow{padding:8px}}
+#schoolTools{flex:1;min-width:0}
+#schoolTools #qBadge{margin-left:0}
+#schoolNotice.localLogin{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 20px;margin-top:18px;border-radius:12px;background:#fff5df;color:#754614}
+.localLogin strong{font-size:17px;margin:0 0 4px}
+.localLogin .schoolActions{display:flex;gap:8px;white-space:nowrap}
+@media(max-width:600px){#schoolTools{flex:auto}.qRow{flex-wrap:wrap}.qGrid{grid-template-columns:1fr}.qRow input#qKey{flex:1;min-width:115px}.qMinutes{gap:4px}#quoteDialog{padding:14px}}

@@ -24,19 +24,3 @@
 #schoolWindow #schoolStatus{margin:8px 0}
 #schoolWindow #schoolScreen{height:min(76vh,815px);border-radius:10px;background:#15322f;overflow:hidden}
 #schoolNotice .schoolActions{justify-content:flex-end}
-main>.heading{flex-wrap:wrap}
-#schoolTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}
-#schoolTools button{padding:7px 10px;font-size:13px}
-#schoolState{font-size:13px;padding:5px 10px;border-radius:8px;line-height:1.7;color:#86560b;background:#fff1cb}
-#schoolState[data-session="valid"]{color:#166957;background:#e0efe8}
-#schoolState[data-session="expired"],#collectionLog li[data-result="error"] span:nth-child(3){color:#a43c22;background:#fff0e9}
-#collectionLog{width:min(730px,95vw);max-height:85vh;overflow:hidden}
-#collectionLog h2{margin-right:auto}
-#collectionLog p{margin:12px 0}
-#collectionLog ol{list-style:none;padding:0;margin:0;max-height:58vh;overflow:auto}
-#collectionLog li{display:grid;grid-template-columns:148px 72px 1fr 66px;gap:10px;border-top:1px solid #e4ebe8;align-items:center;padding:12px 2px;font-size:13px;font-variant-numeric:tabular-nums}
-#collectionLog li span:first-child,#collectionLog li span:last-child{color:#61746e}
-#collectionLog li span:last-child{text-align:right}
-#collectionLog li[data-result="ok"] span:nth-child(3){color:#126956}
-@media(max-width:720px){#schoolTools{justify-content:flex-start;gap:6px}#collectionLog li{grid-template-columns:1fr auto auto;gap:6px}#collectionLog li span:nth-child(3){grid-row:2;grid-column:1/-1}}
-@media(max-width:600px){#schoolNotice{align-items:flex-start;flex-direction:column}#schoolWindow h1{font-size:16px}#schoolWindow{padding:8px}}

@@ -9,6 +9,15 @@ def mark(msg):print('STATUS '+msg,flush=True)
 def fixture():
     from urllib.parse import quote
     server.DATA.mkdir(mode=0o700)
+    from quote_service import NasStore
+    from quote_card import SAMPLE,card
+    store=NasStore(server.DATA,server.DATA)
+    token=secrets.token_hex(20)
+    store.save(dict(key=token))
+    assert token.encode() not in store.path.read_bytes() and store.read()['key']==token
+    store.clear()
+    assert card(SAMPLE,'100%',True).size==(296,152)
+    mark('quote_crypto=ok')
     (server.DATA/'login.required').touch()
     svc=server.Service()
     svc.config.update(enabled=False,display='')
@@ -46,6 +55,7 @@ def fixture():
             for step in range(2):
                 stage='render'
                 page.goto(base+'/')
+                page.wait_for_selector('#openQuote',state='attached')
                 page.wait_for_selector('#schoolWindow[open]',timeout=12000)
                 assert len(page.context.pages)==1
                 mark('embedded=ok')

@@ -1,5 +1,6 @@
 'use strict';
 window.schoolLogin=(()=>{
+  const local=!!window.qt;
   const notice=document.createElement('aside');
   notice.id='schoolNotice';notice.hidden=true;
   notice.innerHTML='<div><strong></strong><span></span></div><div class="schoolActions"><button class="primary">重新登录</button><button id="separateLogin">新标签页登录</button><button id="stopLogin">取消登录</button></div>';
@@ -57,7 +58,7 @@ window.schoolLogin=(()=>{
     leave=null;
     update();
   }
-  panel.addEventListener('cancel',e=>{e.preventDefault();leave?.()});
+  panel?.addEventListener('cancel',e=>{e.preventDefault();leave?.()});
   function inline(replace,fresh=false){
     manual=fresh;
     attempted=true;
@@ -96,6 +97,18 @@ window.schoolLogin=(()=>{
     if(d.checked&&!d.loginActive)state.textContent+=' · '+d.checked.slice(11);
     state.title=d.checked?'最近检查于 '+d.checked.replace('T',' ')+'（北京时间）':'等待采集';
     reauth.disabled=d.busy||d.loginActive;
+    if(local){
+      notice.className='localLogin';
+      notice.hidden=!d.auth&&!d.loginActive;
+      notice.querySelector('strong').textContent=d.loginActive?'正在登录学校':'学校登录已失效';
+      note.textContent=d.loginActive?'请在独立的学校认证窗口完成登录。':'重新登录后将自动刷新余额。';
+      separate.hidden=true;
+      btn.hidden=d.loginActive;
+      stop.hidden=!d.loginActive;
+      reauth.onclick=btn.onclick=()=>api('reauth');
+      stop.onclick=()=>api('cancelLogin');
+      return;
+    }
     notice.hidden=!d.auth;
     if(manual)return;
     if(!d.auth){
