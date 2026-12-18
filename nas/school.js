@@ -1,5 +1,5 @@
 'use strict';
-window.mountSchool=function mountSchool(replace,onReturn,onRetry){
+window.mountSchool=function mountSchool(replace,onReturn,onRetry,fresh=false){
 const note=document.getElementById('schoolStatus'),retry=document.getElementById('retry');
 const screenBox=document.getElementById('schoolScreen');
 let session=null,rfb=null,timer,finished=false,connected=false;
@@ -77,8 +77,8 @@ async function watch(){
     const state=await request('/signin/state',{id:session.id});
     if(finished)return;
     if(state.finished){
-      if(!state.auth){note.textContent='登录成功，正在返回看板…';back();return}
-      fail('本次登录已结束，点击“重试”重新打开。');return;
+      if(state.success){note.textContent='登录成功，正在返回看板…';back();return}
+      fail('未完成登录，请查看采集日志或点击“重试”。');return;
     }
     if(state.ready&&!rfb){
       note.textContent='正在连接学校浏览器…';
@@ -99,7 +99,7 @@ async function watch(){
 }
 async function start(){
   while(!finished){
-    const info=await request('/signin',{replace});
+    const info=await request('/signin',{replace,fresh});
     if(info.wait){
       if(Date.now()-started>25000){fail('上次任务仍在退出，请稍后重试。');return}
       note.textContent='正在结束上一次登录…';

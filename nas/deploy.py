@@ -5,33 +5,12 @@ from connect import BASE,ROOT,report,ssh
 sys.path.insert(0,str(ROOT))
 import common,manual
 
-def connection_checks(net,label):
-    # Reach only the two required public HTTPS sites, without user credentials.
-    test='''import urllib.request,ssl,socket,concurrent.futures
-def get(item):
-    target,url=item
-    try:
-        with urllib.request.urlopen(url,timeout=9) as f:f.read(1)
-        msg='OK'
-    except Exception as e:
-        err=getattr(e,'reason',e)
-        msg='DNS' if isinstance(err,socket.gaierror) else 'TLS' if isinstance(err,ssl.SSLError) else 'TIMEOUT' if isinstance(err,TimeoutError) else 'FAIL'
-    print(prefix+'_'+target+'_'+msg,flush=True)
-targets=[('DEBIAN','https://mirrors.tuna.tsinghua.edu.cn/debian/dists/bookworm/InRelease'),('SCHOOL','https://online.uestc.edu.cn/page/')]
-with concurrent.futures.ThreadPoolExecutor(2) as pool:list(pool.map(get,targets))
-'''
-    return 'sudo docker run --rm --cap-drop ALL --network '+net+' python:3.11-slim-bookworm python -c '+shlex.quote('prefix='+repr(label)+'\n'+test)
-
-
 def runtime():
     return (ROOT/'Dockerfile').read_bytes().split(b'# Runtime image\n',1)[1].split(b'# Dashboard files\n',1)[0]
 
 def source():
     files={name:(ROOT/name).read_bytes() for name in
            ['common.py','manual.py','portal.py','ledger.js','app.js','tariff.js','style.css','rand0.py','rand0.js']}
-    files['portal.py']=files['portal.py'].replace(
-        b"page.goto(URL,wait_until='domcontentloaded',timeout=35000)",
-        b"page.goto(URL,wait_until='commit' if visible else 'domcontentloaded',timeout=14000 if visible else 35000)")
     files.update({name:(BASE/name).read_bytes() for name in
                  ['Dockerfile','server.py','login.py','collector.py','seed.py','nas.js','signin.py','signin.js','school.js','school.html','account.py','account.js']})
     html=(ROOT/'index.html').read_text(encoding='utf8')

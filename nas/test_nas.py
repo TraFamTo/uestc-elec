@@ -52,6 +52,9 @@ def verify():
         return r.status,msg
     assert call('/',auth=False)[0]==401
     assert call('/snapshot',auth=False)[0]==401
+    assert call('/logs',auth=False)[0]==401
+    assert json.loads(call('/logs')[1])['events']==[]
+    assert call('/signin',{'fresh':True},marker=False)[0]==403
     assert call('/dashboard.key')[0]==404
     assert call('/history.js')[0]==404
     assert b'nas.js' in call('/')[1]
@@ -136,6 +139,19 @@ def verify():
             desktop.close()
             print('PASS embedded login, retry, blocked and blank popup fallback, browser tab')
             svc.auth=False
+            page.goto(base)
+            page.wait_for_selector('#reauth:enabled')
+            page.click('#openLogs')
+            page.wait_for_selector('#collectionLog[open]')
+            page.wait_for_function("document.querySelector('#logNote').textContent.includes('暂无记录')")
+            page.click('#closeLogs')
+            page.click('#reauth')
+            page.wait_for_function("document.querySelector('#schoolWindow').open")
+            page.wait_for_timeout(250)
+            assert svc.fresh and not svc.auth
+            finish(page)
+            svc.fresh=False
+            print('PASS manual login when session is not marked expired and authenticated log viewer')
             page.click('#settings')
             page.click('#editAccount')
             assert page.input_value('#accountUser')=='elec'
@@ -165,6 +181,11 @@ def verify():
     mark={'revision':state['revision'],'book':dict(state['book'],dismissed=['sample'])}
     assert call('/manual',mark)[0]==200 and call('/manual',mark)[0]==409
     with patch('rand0.cast',return_value='投屏已发送') as mock:
+        def renew(visible):
+            assert not visible
+            svc.renewing=True
+            return 'ok',data['rows'][-1]['n']
+        svc.once=renew
         threading.Thread(target=svc.run,daemon=True).start()
         assert call('/refresh',{})[0]==200
         def wait(count):
@@ -173,16 +194,31 @@ def verify():
                 time.sleep(.03)
             assert mock.call_count==count
         wait(1)
+        state=json.loads(call('/snapshot')[1])
+        assert state['schoolState']=='valid' and state['checked']
+        events=json.loads(call('/logs')[1])['events']
+        assert events[0]['source']=='RAND 0' and events[1]['message']=='自动登录成功，已刷新余额'
+        assert not state['auth'] and not svc.screen.active
+        assert events[1]['source']=='手动刷新'
         mock.assert_called_once_with('10.10.10.127',server.DATA)
         assert call('/config',dict(svc.config,enabled=True))[0]==200
         wait(2)
         assert svc.next and svc.next>time.time() and not svc.auth
-        svc.once=lambda visible:('error',None)
+        assert any(e['source']=='定时采集' and e['message']=='自动登录成功，已刷新余额'
+                   for e in json.loads(call('/logs')[1])['events'])
+        def broken(visible):
+            raise TimeoutError('private-sample')
+        svc.once=broken
         with svc.lock:
             svc.request=True
             svc.lock.notify()
         time.sleep(.3)
         assert mock.call_count==2
+        state=json.loads(call('/snapshot')[1])
+        events=json.loads(call('/logs')[1])['events']
+        assert not state['auth'] and state['schoolState']=='unknown'
+        assert events[0]['result']=='error' and 'private-sample' not in str(events)
+        assert server.Service().events[-1]==events[0]
         print('PASS: HTTPS handler auth, POST checks, conflicts, manual + scheduled cast, error skip')
         before=server.rows()
         with patch('rand0.cast_expired',return_value='登录提醒已发送') as expired:
@@ -195,6 +231,7 @@ def verify():
                 time.sleep(.01)
             expired.assert_called_once_with('10.10.10.127')
             assert svc.auth and svc.next>time.time() and server.rows()==before
+            assert json.loads(call('/snapshot')[1])['schoolState']=='expired'
             assert json.loads(call('/snapshot')[1])['auth']
             svc.once=lambda visible:('ok',before[-1]['n'])
             assert call('/signin',{})[0]==200

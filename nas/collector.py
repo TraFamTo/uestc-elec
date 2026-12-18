@@ -1,7 +1,7 @@
 """Open only the user's official school portal. No desktop session is imported."""
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
-import os,subprocess,time
+import os,subprocess,time,tempfile
 from playwright.sync_api import sync_playwright
 from portal import read_page,LoginRequired
 
@@ -31,14 +31,35 @@ def screen(web=False,stop=lambda:False):
         if any(p.poll() is not None for p in processes):raise RuntimeError('Display startup')
         yield
 
-def collect(visible,stop=None):
+@contextmanager
+def login_profile(fresh,profile=Path('/profile/chromium')):
+    if not fresh:
+        yield profile
+        return
+    # Replace this app's profile only after a successful authentication.
+    previous=profile.with_name('chromium.previous')
+    with tempfile.TemporaryDirectory(dir=profile.parent,prefix='reauth-') as tmp:
+        new=Path(tmp)/'new'
+        yield new
+        if profile.exists():profile.rename(previous)
+        try:new.rename(profile)
+        except OSError:
+            if previous.exists():previous.rename(profile)
+            raise
+        if previous.exists():previous.rename(Path(tmp)/'old')
+
+def collect(visible,stop=None,fresh=False,on_sso=None):
     with ExitStack() as stack:
         web=stop is not None
         stop=stop or (lambda:False)
         if stop():raise InterruptedError()
         if visible:stack.enter_context(screen(web,stop))
         p=stack.enter_context(sync_playwright())
-        browser=p.chromium.launch_persistent_context('/profile/chromium',
+        profile=Path('/profile/chromium')
+        previous=profile.with_name('chromium.previous')
+        if not profile.exists() and previous.exists():previous.rename(profile)
+        profile=stack.enter_context(login_profile(visible and fresh,profile))
+        browser=p.chromium.launch_persistent_context(str(profile),
             executable_path='/usr/bin/chromium',locale='zh-CN',
             headless=not visible,env={**os.environ,'DISPLAY':':99'},
             no_viewport=visible,timeout=18000 if web else 60000,
@@ -47,6 +68,10 @@ def collect(visible,stop=None):
         try:
             if stop():raise InterruptedError()
             page=browser.pages[0] if browser.pages else browser.new_page()
-            return 'ok',read_page(page,visible,stop)
-        except LoginRequired:return 'login',None
+            result=read_page(page,visible,stop,on_sso)
+            if stop():raise InterruptedError()
+            return 'ok',result
+        except LoginRequired:
+            if visible:raise
+            return 'login',None
         finally:browser.close()
