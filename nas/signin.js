@@ -9,21 +9,62 @@ window.schoolLogin=(()=>{
   const panel=document.getElementById('schoolWindow'),controls=document.getElementById('schoolControls');
   const direct=location.hostname!=='127.0.0.1'&&!/Electron|zspace|zfrontier|极空间|; wv\b/i.test(navigator.userAgent);
   const update=()=>window.dispatchEvent(new Event('elec-refetch'));
+  const tools=document.createElement('div');
+  tools.id='schoolTools';
+  tools.innerHTML='<span id="schoolState" role="status">学校登录 · 待验证</span><button id="openLogs">采集日志</button><button id="reauth">重新登录学校</button>';
+  const heading=document.querySelector('main > .heading');
+  heading.append(tools);
+  tools.prepend(document.getElementById('status'));
+  const state=tools.querySelector('#schoolState'),reauth=tools.querySelector('#reauth');
+  const log=document.createElement('dialog');
+  log.id='collectionLog';
+  log.setAttribute('aria-labelledby','logTitle');
+  log.innerHTML='<div class="bar"><h2 id="logTitle">采集日志</h2><button id="reloadLogs">刷新日志</button><button id="closeLogs">关闭</button></div><p id="logNote" role="status"></p><ol></ol>';
+  document.body.append(log);
+  const logNote=log.querySelector('#logNote'),items=log.querySelector('ol');
+  let requestApi,manual=false,logTimer;
+  async function showLogs(){
+    clearTimeout(logTimer);
+    if(!log.open){log.showModal();logNote.textContent='正在读取…'}
+    const refresh=log.querySelector('#reloadLogs');
+    if(refresh.disabled)return;
+    refresh.disabled=true;
+    try{
+      const data=await requestApi('/logs');
+      logNote.textContent='北京时间 · 最近 100 条'+(data.busy?' · 采集中…':data.events.length?'':' · 暂无记录');
+      items.replaceChildren();
+      for(const event of data.events){
+        const li=document.createElement('li');
+        li.dataset.result=event.result;
+        for(const value of [event.time,event.source,event.message,event.seconds+' 秒']){
+          const span=document.createElement('span');span.textContent=value;li.append(span);
+        }
+        items.append(li);
+      }
+    }catch{logNote.textContent='读取日志失败，请重试。'}
+    finally{refresh.disabled=false;if(log.open)logTimer=setTimeout(showLogs,5000)}
+  }
+  log.addEventListener('close',()=>clearTimeout(logTimer));
+  log.querySelector('#closeLogs').onclick=()=>log.close();
+  tools.querySelector('#openLogs').onclick=log.querySelector('#reloadLogs').onclick=showLogs;
+  reauth.onclick=()=>inline(false,true);
   let attempted=location.search==='?returned=1',child=null,pending,leave;
   if(attempted)history.replaceState(null,'',location.pathname);
   function closePanel(){
+    manual=false;
     panel.close();
     panel.replaceChildren();
     leave=null;
     update();
   }
   panel.addEventListener('cancel',e=>{e.preventDefault();leave?.()});
-  function inline(replace){
+  function inline(replace,fresh=false){
+    manual=fresh;
     attempted=true;
     clearTimeout(pending);
     panel.replaceChildren(controls.content.cloneNode(true));
     if(!panel.open)panel.showModal();
-    leave=window.mountSchool(replace,closePanel,()=>inline(true));
+    leave=window.mountSchool(replace,closePanel,()=>inline(true,fresh),fresh);
   }
   function newTab(replace){
     attempted=true;
@@ -47,7 +88,16 @@ window.schoolLogin=(()=>{
     }
   });
   return (d,api)=>{
+    requestApi=api;
+    const session=d.schoolState;
+    state.dataset.session=session;
+    state.textContent='学校'+(d.loginActive?'登录中':d.firstLogin?'未登录':
+      session==='valid'?'已登录':session==='expired'?'登录已过期':d.checked?'登录暂时无法验证':'登录待验证');
+    if(d.checked&&!d.loginActive)state.textContent+=' · '+d.checked.slice(11);
+    state.title=d.checked?'最近检查于 '+d.checked.replace('T',' ')+'（北京时间）':'等待采集';
+    reauth.disabled=d.busy||d.loginActive;
     notice.hidden=!d.auth;
+    if(manual)return;
     if(!d.auth){
       clearTimeout(pending);attempted=false;child=null;
       if(panel.open)leave?.();

@@ -16,6 +16,10 @@ jobs:
         run: |
           docker compose config -q
           docker compose build elec
+      - name: Check balance queries and single sign-on offline
+        run: |
+          image=$(docker compose config --images | head -1)
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true -i "$image" python -B - < test_portal.py
       - name: Check embedded login using an offline test screen
         run: |
           image=$(docker compose config --images | head -1)

@@ -14,6 +14,7 @@ SETTINGS = DATA/'settings.local.json'
 PASS = DATA/'dashboard.key'
 LOGIN = DATA/'login.request'
 RESULT = DATA/'login.result'
+EVENTS = DATA/'collection-events.json'
 PAGES = {'/':'index.html','/app.js':'app.js','/style.css':'style.css','/nas.js':'nas.js','/signin.js':'signin.js','/account.js':'account.js',
          '/school':'school.html','/school.js':'school.js',
          '/ledger.js':'ledger.js','/tariff.js':'tariff.js'}
@@ -49,12 +50,29 @@ class Service:
         self.request=False
         self.auth=(DATA/'login.required').exists() or not (DATA/'school.ok').exists()
         self.last=0
+        self.fresh=False
+        self.loginResult=None
+        self.session='expired' if self.auth else 'unknown'
+        self.checked=None
+        self.events=[]
+        try:
+            recent=json.loads(EVENTS.read_text(encoding='utf8'))
+            if isinstance(recent,list):self.events=recent[-100:]
+        except (OSError,ValueError):pass
         self.next=time.time() if self.config['enabled'] else None
         self.status('等待采集' if self.config['enabled'] else '采集已暂停')
 
     def status(self,text):
         self.message=text
         self.updated=common.now()
+
+    def record(self,source,result,message,started):
+        event=dict(time=datetime.now(common.CN).strftime('%Y-%m-%d %H:%M:%S'),
+                   source=source,result=result,message=message,
+                   seconds=round(time.monotonic()-started,1))
+        self.events=(self.events+[event])[-100:]
+        try:atomic(EVENTS,json.dumps(self.events,ensure_ascii=False))
+        except OSError:print('event log unavailable',flush=True)
 
     def snapshot(self):
         data=rows()
@@ -63,6 +81,7 @@ class Service:
         message=self.message
         if low:message='余额偏低 · '+message
         return dict(rows=data,book=book,revision=rev(book),config=self.config,busy=self.busy,auth=self.auth,loginActive=self.screen.active,firstLogin=not (DATA/'school.ok').exists(),
+                    schoolState=self.session,checked=self.checked,
                     state=dict(updated=self.updated,next=formatted(self.next),message=message))
 
     def change(self,path,d):
@@ -70,7 +89,8 @@ class Service:
             if self.screen.active:self.screen.cancel.set()
             return 200,{}
         if path=='/signin':
-            if not self.auth:return 200,dict(done=True)
+            fresh=d.get('fresh') is True
+            if not self.auth and not fresh:return 200,dict(done=True)
             if self.screen.active:
                 if d.get('replace') is True or self.screen.stopped():
                     self.screen.cancel.set()
@@ -79,11 +99,13 @@ class Service:
             if self.busy or self.request or LOGIN.exists():return 200,dict(wait=True)
             try:info=self.screen.start()
             except FileExistsError:return 409,dict(error='已有登录窗口，请先关闭。')
+            self.fresh=fresh
+            self.loginResult=None
             self.request=True
             self.lock.notify_all()
             return 200,info
         if path in ('/signin/state','/signin/cancel'):
-            if not self.screen.active:return 200,dict(finished=True,auth=self.auth)
+            if not self.screen.active:return 200,dict(finished=True,auth=self.auth,success=self.loginResult=='ok')
             if d.get('id')!=self.screen.uid:return 403,{}
             if path=='/signin/cancel':
                 self.screen.cancel.set()
@@ -114,7 +136,12 @@ class Service:
     def once(self,visible):
         # The browser and the driver are released on every run.
         from collector import collect
-        return collect(visible,self.screen.stopped if self.screen.active else None)
+        def renewing():
+            with self.lock:
+                self.renewing=True
+                self.status('正在通过学校单点登录验证')
+        return collect(visible,self.screen.stopped if self.screen.active else None,
+                       fresh=self.fresh,on_sso=renewing)
 
     def run(self):
         while True:
@@ -125,16 +152,28 @@ class Service:
                 if not (visible or self.request or (self.next and time.time()>=self.next)):
                     self.lock.wait(2 if self.next is None else max(.1,min(2,self.next-time.time())))
                     continue
+                source='学校登录' if visible else ('手动刷新' if self.request else '定时采集')
+                started=time.monotonic()
+                self.renewing=False
                 self.busy=True
                 self.next=None
                 self.request=False
                 self.status('等待学校登录' if visible else '正在刷新')
+            failure='采集失败，请查看采集日志'
             try:result,n=self.once(visible)
             except InterruptedError:result,n="cancel",None
             except Exception as e:
-                print('collector error:',type(e).__name__)
+                import portal
+                if isinstance(e,portal.QueryError):failure=portal.failure(e)
+                elif isinstance(e,(KeyError,TypeError,ValueError)):failure='余额数据格式异常'
+                elif isinstance(e,OSError):failure='无法访问学校浏览器配置'
+                else:failure=('学校登录' if visible else '采集浏览器')+portal.failure(e)
+                print('collector error:',type(e).__name__,flush=True)
                 result,n='error',None
             with self.lock:
+                if result!='cancel':
+                    self.session={'ok':'valid','login':'expired'}.get(result,'unknown')
+                    self.checked=common.now()
                 try:
                     if result=='ok' and type(n) is int:
                         common.save(n,path=HISTORY)
@@ -147,11 +186,17 @@ class Service:
                         (DATA/'login.required').touch()
                         self.status('学校登录已失效')
                     elif result=='cancel':self.status('登录已取消，可重新登录')
-                    else:self.status('采集失败，请检查网络或学校登录')
+                    else:self.status(failure)
                     if visible and not web:atomic(RESULT,result)
                 except (OSError,ValueError,TypeError,KeyError):
                     self.status('数据写入失败，请检查数据卷')
-                if web:self.screen.finish()
+                    result='error'
+                if web:
+                    self.loginResult=result
+                    self.screen.finish()
+                self.fresh=False
+                detail='自动登录成功，已刷新余额' if self.renewing and result=='ok' else self.message
+                self.record(source,result,detail,started)
                 self.last=time.monotonic()
                 self.busy=False
                 if self.config['enabled']:self.next=time.time()+self.config['minutes']*60
@@ -159,10 +204,12 @@ class Service:
                 ip=self.config['display'] if msg in ('刷新成功','学校登录已失效') else ''
             if ip:
                 from rand0 import cast,cast_expired
+                cast_started=time.monotonic()
                 note=cast_expired(ip) if result=='login' else cast(ip,DATA)
                 try:atomic(DATA/'refresh.result',json.dumps(dict(time=common.now(),result=result,cast=note),ensure_ascii=False))
                 except OSError:pass
                 with self.lock:
+                    self.record('RAND 0','ok' if note.endswith('已发送') else 'error',note,cast_started)
                     if self.message==msg:self.status(msg+' · '+note)
 
 class Handler(BaseHTTPRequestHandler):
@@ -220,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/account':code,obj=self.server.account.change(d)
                 else:
                     with svc.lock:code,obj=svc.change(path,d)
+            elif path=='/logs':
+                with svc.lock:code,obj=200,dict(events=svc.events[::-1],busy=svc.busy)
             elif path=='/snapshot':
                 with svc.lock:code,obj=200,svc.snapshot()
                 obj.update(username=self.server.account.name,initial=self.server.account.initial)

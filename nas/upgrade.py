@@ -1,6 +1,6 @@
 """Install dashboard changes, reuse the NAS volumes, and check the actual service."""
 import base64,hashlib,json,secrets,shlex,zlib
-from deploy import source,pack,snapshot,connection_checks,runtime as runtime_source
+from deploy import source,pack,snapshot,runtime as runtime_source
 from connect import BASE,ssh
 from sync import MERGE
 import build
@@ -19,13 +19,60 @@ for i in range(45):
     time.sleep(1)
 else:raise SystemExit('Dashboard not ready')
 print('READY')
-for i in range(70):
+started=time.time()-time.monotonic()+float(Path('/proc/1/stat').read_text().split()[21])/os.sysconf('SC_CLK_TCK')
+for i in range(100):
+    if EVENTS.exists() and EVENTS.stat().st_mtime>=started:
+        events=json.loads(EVENTS.read_text())
+        if events and events[-1]['result']=='error':
+            print('STATUS refresh=error')
+            break
     f=DATA/'refresh.result'
-    if f.exists() and time.time()-f.stat().st_mtime < 75:
+    if f.exists() and f.stat().st_mtime>=started:
         r=json.loads(f.read_text())
         print('STATUS refresh='+r['result']+' display='+('sent' if r['cast'].endswith('已发送') else 'unsent'))
         break
     time.sleep(1)
+"""
+
+NETWORK_CHECK="""import concurrent.futures,http.client,sys
+def check(target):
+    host,path=target
+    conn=http.client.HTTPSConnection(host,timeout=7)
+    try:
+        conn.request('GET',path)
+        return conn.getresponse().status
+    except (OSError,http.client.HTTPException) as exc:
+        return type(exc).__name__
+    finally:
+        conn.close()
+targets=[('online.uestc.edu.cn','/site/bedroom'),('idas.uestc.edu.cn','/authserver/login')]
+with concurrent.futures.ThreadPoolExecutor(2) as pool:
+    results=list(pool.map(check,targets))
+for (host,_),code in zip(targets,results):
+    print('STATUS '+host.split('.')[0]+'='+str(code),flush=True)
+# No school session is mounted. A 401 on the balance endpoint is expected.
+sys.exit(0 if all(code in (200,301,302,303,307,308,401) for code in results) else 1)
+"""
+
+def network_setup():
+    return """check_net(){
+    sudo docker run --network "$1" --rm --cap-drop ALL --security-opt no-new-privileges:true uestc-elec:4 python -c """+shlex.quote(NETWORK_CHECK)+"""
+}
+net=uestc-elec-net
+if sudo docker inspect --type container uestc-elec >/dev/null 2>&1; then
+    current=$(sudo docker inspect -f '{{.HostConfig.NetworkMode}}' uestc-elec)
+    case "$current" in uestc-elec-net|uestc-elec-net-*) net="$current";; esac
+fi
+sudo docker network inspect "$net" >/dev/null 2>&1 || sudo docker network create "$net"
+if ! check_net "$net"; then
+    net=uestc-elec-net-"""+secrets.token_hex(4)+"""
+    sudo docker network create "$net"
+    if ! check_net "$net"; then
+        sudo docker network rm "$net"
+        echo UNREACHABLE
+        exit 44
+    fi
+fi
 """
 
 LOOP_CHECK="""import ssl,socket
@@ -65,9 +112,7 @@ echo RUNTIME_OK
 sudo docker build --network none -t uestc-elec:4 - < image.tar.gz
 echo IMAGE_OK
 sudo docker run --rm --network none --init --shm-size=192m --cap-drop ALL --security-opt no-new-privileges:true -i uestc-elec:4 python -u - < test_screen.py
-sudo docker network inspect uestc-elec-net >/dev/null 2>&1 || sudo docker network create uestc-elec-net
-""" + connection_checks('uestc-elec-net','APP') + """ | tee net.result
-grep -q APP_SCHOOL_OK net.result || { echo UNREACHABLE; exit 44; }
+""" + network_setup() + """
 old=0
 backup=uestc-elec-prelogin-"""+secrets.token_hex(3)+"""
 if sudo docker inspect --type container uestc-elec >/dev/null 2>&1; then
@@ -93,7 +138,7 @@ if ! sudo docker run --network none --rm -v uestc-elec-data:/data uestc-elec:4 t
     sudo docker run --network none --rm -i -v uestc-elec-data:/data uestc-elec:4 python seed.py <seed.json
 fi
 sudo docker run --network none --rm -i -v uestc-elec-data:/data uestc-elec:4 python -c """+shlex.quote(MERGE)+""" <merge.dat
-sudo docker run -d --network uestc-elec-net --name uestc-elec --restart unless-stopped --init --shm-size=192m --cap-drop ALL --security-opt no-new-privileges:true -v uestc-elec-data:/data -v uestc-elec-school:/profile -p 127.0.0.1:18443:8443 -e ELEC_IP=__LAN_IP__ -p __LAN_IP__:18443:8443 -p 127.0.0.1:16080:6080 uestc-elec:4
+sudo docker run -d --network "$net" --name uestc-elec --restart unless-stopped --init --shm-size=192m --cap-drop ALL --security-opt no-new-privileges:true -v uestc-elec-data:/data -v uestc-elec-school:/profile -p 127.0.0.1:18443:8443 -e ELEC_IP=__LAN_IP__ -p __LAN_IP__:18443:8443 -p 127.0.0.1:16080:6080 uestc-elec:4
 echo STARTED
 sudo docker exec uestc-elec python -c """+shlex.quote(CHECK)+"""
 sudo docker run --rm --network host --cap-drop ALL -v uestc-elec-data:/check:ro uestc-elec:4 python -c """+shlex.quote(LOOP_CHECK)+"""
@@ -105,7 +150,7 @@ trap - EXIT
 sudo docker inspect --type container uestc-elec >/dev/null
 sudo docker exec uestc-elec python -c 'import server; assert server.DATA.joinpath("history.js").is_file()'
 """+script[script.index('echo RUNTIME_OK'):]
-    script=script[:script.index('if ! sudo docker run --network none')]+script[script.index('sudo docker run -d --network uestc-elec-net'):]
+    script=script[:script.index('if ! sudo docker run --network none')]+script[script.index('sudo docker run -d --network "$net"'):]
     return script.replace('echo STARTED',"""echo STARTED
 sleep 2
 sudo docker exec uestc-elec python -c 'import server,account; a=account.Account(server.PASS); print("STATUS account=initial" if a.initial else "STATUS account=custom"); print("STATUS nas=%d manual=%d"%(len(server.rows()),len(server.manual.load(server.BOOK)["rows"])))'

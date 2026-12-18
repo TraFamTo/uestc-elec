@@ -22,6 +22,9 @@ state.js
 .env*
 !.env.example
 account.json
+collection-events.json
+chromium.previous/
+reauth-*/
 *.result
 login.*
 !nas/login.py
