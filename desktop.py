@@ -6,10 +6,12 @@ from PySide6.QtCore import QObject,QTimer,QLockFile,QProcess,Qt,Slot
 from PySide6.QtNetwork import QLocalSocket,QLocalServer
 from PySide6.QtWidgets import QSystemTrayIcon,QMenu
 from tray_icon import application
+from quote_tray import QuoteTray,ACTIONS
 from common import ROOT,SETTINGS,DEFAULTS,CN,now,rows,save,write_js,validate,settings
 
 PIPE='UestcElec-'+hashlib.sha256(str(ROOT).lower().encode()).hexdigest()[:18]
 PYTHON=Path(sys.executable).with_name('pythonw.exe')
+EVENTS=ROOT/'collection-events.local.json'
 
 class Child(QProcess):
     def __init__(self,parent,script,args,receive,complete):
@@ -49,7 +51,7 @@ class Child(QProcess):
         self.deleteLater()
 
 class Host(QObject):
-    def __init__(self,app,test=False):
+    def __init__(self,app,test=False,manual_start=False):
         super().__init__()
         self.app=app
         self.test=test
@@ -59,10 +61,18 @@ class Host(QObject):
                 self.config=settings(SETTINGS)
             except (OSError,ValueError):pass
         self.ui=self.job=self.caster=None
+        self.school=dict(schoolState='unknown',checked=None,loginActive=False,auth=False,firstLogin=False,events=[])
+        if not test:
+            try:
+                events=json.loads(EVENTS.read_text(encoding='utf8'))
+                if isinstance(events,list):self.school['events']=events[:100]
+            except (OSError,ValueError):pass
+        self.pending_display=None
         self.due=None
         self.view=None
         self.closing=self.notified=self.loaded=False
         self.message='等待采集' if self.config['enabled'] else '自动采集已暂停'
+        if manual_start and self.config['enabled']:self.message='本地测试 · 手动刷新后恢复采集'
         data=rows()
         self.last=data[-1]['n'] if data else None
         self.tray=QSystemTrayIcon(app.windowIcon(),self)
@@ -76,15 +86,16 @@ class Host(QObject):
         self.timer=QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.tick)
+        self.quote=QuoteTray(self,Child)
         self.publish()
         if not test:
             self.tray.show()
-            if self.config['enabled']:QTimer.singleShot(350,self.refresh)
+            if self.config['enabled'] and not manual_start:QTimer.singleShot(350,lambda:self.refresh(False))
 
     def tick(self):
         if self.closing or self.due is None:return
         left=self.due-time.time()
-        if left<=0:self.refresh()
+        if left<=0:self.refresh(False)
         else:
             # A single in-memory wake per minute at most to account for PC sleep.
             self.timer.start(min(60000,max(50,round(left*1000))))
@@ -108,14 +119,32 @@ class Host(QObject):
         self.ui.start()
 
     def initial(self):
-        self.ui.send(config=self.config,busy=self.job is not None,state=self.state,view=self.view)
+        self.ui.send(config=self.config,busy=self.job is not None,state=self.state,view=self.view,school=self.school)
+        self.quote.notify()
 
     def notify(self):
-        if self.ui:self.ui.send(config=self.config,busy=self.job is not None,state=self.state)
+        if self.ui:self.ui.send(config=self.config,busy=self.job is not None,state=self.state,school=self.school)
+
+    def record(self,source,result,message,started):
+        event=dict(time=datetime.now(CN).strftime('%Y-%m-%d %H:%M:%S'),source=source,
+                   result=result,message=message,seconds=round(time.monotonic()-started,1))
+        events=self.school['events']=[event]+self.school['events'][:99]
+        if not self.test:
+            try:
+                temp=EVENTS.with_suffix('.tmp')
+                temp.write_text(json.dumps(events,ensure_ascii=False),encoding='utf8')
+                temp.replace(EVENTS)
+            except OSError:self.tray.showMessage('采集日志','无法保存日志，请检查目录写入权限')
+        self.notify()
 
     def incoming(self,msg):
         if self.closing:return
         if msg.get('action')=='refresh':self.refresh()
+        elif msg.get('action')=='reauth':self.refresh(True,True)
+        elif msg.get('action')=='cancelLogin' and self.job and self.school['loginActive']:
+            self.job.send(action='stop')
+        elif msg.get('action')=='quote' and msg.get('cmd',{}).get('op') in ACTIONS:
+            self.quote.run(msg['cmd'])
         elif msg.get('action')=='remember' and isinstance(msg.get('view'),str):
             self.view=msg['view'][:8192]
         elif msg.get('action')=='ready':self.loaded=bool(msg.get('ok'))
@@ -156,20 +185,36 @@ class Host(QObject):
         self.notify()
 
     @Slot()
-    def refresh(self):
+    def refresh(self,manual=True,fresh=False):
         if self.job or self.closing:return
+        self.manual_refresh=manual
+        self.started=time.monotonic()
+        self.source='学校登录' if fresh else ('手动刷新' if manual else '定时采集')
+        self.renewing=False
+        self.school['loginActive']=fresh
         self.due=None
         self.timer.stop()
         self.result={}
         args=['--prompt'] if self.config['prompt'] and not self.test else []
+        if fresh:args=['--fresh']
         self.job=Child(self,'worker.py',args,self.received,self.complete)
-        self.message='正在刷新'
+        self.message='等待学校登录' if fresh else '正在刷新'
         self.publish()
         self.job.start()
 
     def received(self,msg):
         if self.closing:return
-        if msg.get('waiting'):
+        if msg.get('renewing'):
+            self.renewing=True
+            self.message='正在通过学校单点登录验证'
+            self.publish()
+        elif msg.get('waiting'):
+            self.school.update(loginActive=True,auth=True,schoolState='expired',checked=now())
+            self.record(self.source,'login','学校登录已失效',self.started)
+            self.source='学校登录'
+            self.started=time.monotonic()
+            self.cast(True)
+            self.quote.collected(False,True)
             self.message='等待学校登录'
             self.publish()
         elif 'message' in msg:self.result=msg
@@ -181,22 +226,48 @@ class Host(QObject):
             return
         self.message=self.result.get('message','采集未完成，请检查网络或登录')
         n=self.result.get('value')
+        self.school['loginActive']=False
+        result='error'
+        if self.result.get('cancelled'):result='cancel'
+        elif self.source!='学校登录' or not self.school['auth']:
+            self.school.update(schoolState='unknown',checked=now())
         if code==0 and type(n)==int:
             try:
                 if not self.test:save(n)
                 self.last=n
-                if not self.test and self.config['display'] and self.caster is None:
-                    self.caster=Child(self,'rand0.py',[],self.on_display,self.end_display)
-                    self.caster.start()
+                self.school.update(schoolState='valid',auth=False,checked=now())
+                result='ok'
+                self.quote.collected(self.manual_refresh)
+                self.cast(False)
                 low=self.config['threshold']>0 and n<=self.config['threshold']*100
                 if low and not self.notified and not self.test:
                     self.tray.showMessage('宿舍电费余额较低','剩余 %.2f 元'%(n/100))
                 self.notified=low
-            except Exception:self.message='无法保存，请检查数据文件'
+            except (OSError,ValueError,TypeError,KeyError):
+                self.message='无法保存，请检查数据文件'
+                result='error'
+        elif self.result.get('expired'):
+            self.school.update(schoolState='expired',auth=True,checked=now())
+            result='login'
+            self.cast(True)
+            self.quote.collected(False,True)
+        detail='自动登录成功，已刷新余额' if self.renewing and result=='ok' and self.source!='学校登录' else self.message
+        self.record(self.source,result,detail,self.started)
         self.schedule()
         self.publish()
 
+    def cast(self,expired):
+        if self.test or not self.config['display']:return
+        if self.caster:
+            self.pending_display=expired
+            return
+        self.display_start=time.monotonic()
+        self.caster=Child(self,'rand0.py',['--expired'] if expired else [],self.on_display,self.end_display)
+        self.caster.start()
+
     def on_display(self,msg):
+        if msg.get('display') and not self.closing:
+            self.record('RAND 0','ok' if msg['display'].endswith('已发送') else 'error',msg['display'],self.display_start)
         if msg.get('display') and not self.closing and not self.job and self.message=='刷新成功':
             self.message+=' · '+msg['display']
             self.publish()
@@ -204,10 +275,14 @@ class Host(QObject):
     def end_display(self,code):
         self.caster=None
         if self.closing:self.finish()
+        elif self.pending_display is not None:
+            expired,self.pending_display=self.pending_display,None
+            self.cast(expired)
 
     def quit(self):
         if self.closing:return
         self.closing=True
+        self.quote.stop()
         self.timer.stop()
         self.due=None
         if self.ui:self.ui.send(action='quit')
@@ -215,7 +290,7 @@ class Host(QObject):
         self.finish()
 
     def finish(self):
-        if self.ui or self.job or self.caster:return
+        if self.ui or self.job or self.caster or self.quote.job:return
         self.message='已退出'
         self.publish()
         self.tray.hide()
@@ -261,7 +336,7 @@ def main():
             time.sleep(0.25)
             signal_tray(b'show')
         return
-    host=Host(app)
+    host=Host(app,manual_start='--manual-start' in sys.argv)
     host.server=QLocalServer(host)
     host.server.setSocketOptions(QLocalServer.UserAccessOption)
     host.server.newConnection.connect(host.accept)

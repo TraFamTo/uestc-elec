@@ -1,6 +1,7 @@
 FROM python:3.11-slim-bookworm AS assets
 WORKDIR /src
 COPY common.py manual.py portal.py ledger.js app.js tariff.js style.css rand0.py rand0.js index.html ./
+COPY quote_api.py quote_card.py quote_schedule.py quote_store.py quote_worker.py quote_ui.js ./
 COPY nas/ nas/
 WORKDIR /src/nas
 RUN python -c "from deploy import source; from pathlib import Path; out=Path('/assets'); out.mkdir(); [(out/k).write_bytes(v) for k,v in source().items() if k!='Dockerfile']"

@@ -19,19 +19,43 @@ for i in range(45):
     time.sleep(1)
 else:raise SystemExit('Dashboard not ready')
 print('READY')
+assert '/quote_ui.js' in PAGES and 'quote' in Service().snapshot()
+print('STATUS quote=ready')
 started=time.time()-time.monotonic()+float(Path('/proc/1/stat').read_text().split()[21])/os.sysconf('SC_CLK_TCK')
-for i in range(100):
+for i in range(100 if common.settings(SETTINGS)['enabled'] else 0):
     if EVENTS.exists() and EVENTS.stat().st_mtime>=started:
         events=json.loads(EVENTS.read_text())
-        if events and events[-1]['result']=='error':
-            print('STATUS refresh=error')
-            break
+        school=next((e for e in reversed(events) if e['source'] in ('手动刷新','定时采集','学校登录')),None)
+        if school and datetime.strptime(school['time'],'%Y-%m-%d %H:%M:%S').replace(tzinfo=common.CN).timestamp()>=int(started):
+            if school['result'] not in ('ok','login'):
+                print('STATUS refresh='+school['result'])
+                break
+            if not common.settings(SETTINGS)['display']:
+                print('STATUS refresh='+school['result']+' display=disabled')
+                print('STATUS automatic_sso='+str(int(school['message'].startswith('自动登录成功'))))
+                break
     f=DATA/'refresh.result'
     if f.exists() and f.stat().st_mtime>=started:
         r=json.loads(f.read_text())
         print('STATUS refresh='+r['result']+' display='+('sent' if r['cast'].endswith('已发送') else 'unsent'))
+        recent=json.loads(EVENTS.read_text())
+        for event in reversed(recent):
+            if event['source'] in ('手动刷新','定时采集','学校登录'):
+                print('STATUS automatic_sso='+str(int(event['message'].startswith('自动登录成功'))))
+                break
         break
     time.sleep(1)
+if (DATA/'quote.gcm').exists() and common.settings(SETTINGS)['enabled']:
+    for _ in range(45):
+        events=json.loads(EVENTS.read_text()) if EVENTS.exists() else []
+        event=next((e for e in reversed(events) if e['source']=='Quote/0'),None)
+        if event and datetime.strptime(event['time'],'%Y-%m-%d %H:%M:%S').replace(tzinfo=common.CN).timestamp()>=int(started):
+            msg=event['message']
+            origin='scheduled' if msg.startswith('定时采集') else 'other'
+            print('STATUS quote_trigger='+origin+' upload='+('accepted' if '已提交云端' in msg else event['result']))
+            break
+        time.sleep(1)
+    else:print('STATUS quote_trigger=not_observed')
 """
 
 NETWORK_CHECK="""import concurrent.futures,http.client,sys
@@ -114,11 +138,13 @@ echo IMAGE_OK
 sudo docker run --rm --network none --init --shm-size=192m --cap-drop ALL --security-opt no-new-privileges:true -i uestc-elec:4 python -u - < test_screen.py
 """ + network_setup() + """
 old=0
+running=false
 backup=uestc-elec-prelogin-"""+secrets.token_hex(3)+"""
 if sudo docker inspect --type container uestc-elec >/dev/null 2>&1; then
     image=$(sudo docker inspect -f '{{.Config.Image}}' uestc-elec)
     case "$image" in uestc-elec:1|uestc-elec:2|uestc-elec:3|uestc-elec:4) ;; *) echo EXISTS; exit 10;; esac
-    sudo docker stop -t 20 uestc-elec
+    running=$(sudo docker inspect -f '{{.State.Running}}' uestc-elec)
+    if [ "$running" = true ]; then sudo docker stop -t 20 uestc-elec; fi
     sudo docker rename uestc-elec "$backup"
     old=1
 fi
@@ -130,7 +156,7 @@ rollback(){
             sudo docker rename uestc-elec "$backup-failed"
         fi
         sudo docker rename "$backup" uestc-elec
-        sudo docker start uestc-elec
+        if [ "$running" = true ]; then sudo docker start uestc-elec; fi
     fi
 }
 trap rollback EXIT
@@ -148,7 +174,11 @@ trap - EXIT
     if not web_only:return script
     script=script[:script.index('if ! sudo docker image inspect')]+"""sudo docker image inspect uestc-elec-runtime:2 >/dev/null
 sudo docker inspect --type container uestc-elec >/dev/null
-sudo docker exec uestc-elec python -c 'import server; assert server.DATA.joinpath("history.js").is_file()'
+test "$(sudo docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' uestc-elec)" = uestc-elec-data
+test "$(sudo docker inspect -f '{{range .Mounts}}{{if eq .Destination "/profile"}}{{.Name}}{{end}}{{end}}' uestc-elec)" = uestc-elec-school
+echo 'STATUS volumes=ok'
+echo "STATUS original=$(sudo docker inspect -f '{{.State.Status}}' uestc-elec)"
+sudo docker run --rm --network none --cap-drop ALL -v uestc-elec-data:/data:ro uestc-elec-runtime:2 test -s /data/history.js || { echo 'STATUS ledger=unavailable'; exit 14; }
 """+script[script.index('echo RUNTIME_OK'):]
     script=script[:script.index('if ! sudo docker run --network none')]+script[script.index('sudo docker run -d --network "$net"'):]
     return script.replace('echo STARTED',"""echo STARTED

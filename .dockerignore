@@ -8,6 +8,12 @@
 !style.css
 !rand0.py
 !rand0.js
+!quote_api.py
+!quote_card.py
+!quote_schedule.py
+!quote_store.py
+!quote_worker.py
+!quote_ui.js
 !index.html
 !nas/
 nas/*
@@ -26,3 +32,5 @@ nas/*
 !nas/account.py
 !nas/account.js
 !nas/nas.css
+!nas/quote_service.py
+!nas/quote_crypto.js

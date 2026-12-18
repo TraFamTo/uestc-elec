@@ -67,7 +67,9 @@ if __name__=='__main__':
         root=Path(__file__).resolve().parent
         with tempfile.TemporaryDirectory(prefix='elec-regression-') as d:
             work=Path(d)
-            for f in ['dashboard.py','common.py','tray_icon.py','index.html','style.css','app.js','ledger.js','tariff.js','test_persistence.py','manual.py']:
+            (work/'nas').mkdir()
+            shutil.copyfile(root/'nas'/'signin.js',work/'nas'/'signin.js')
+            for f in ['dashboard.py','common.py','tray_icon.py','index.html','style.css','app.js','quote_ui.js','ledger.js','tariff.js','test_persistence.py','manual.py']:
                 if (root/f).exists():shutil.copyfile(root/f,work/f)
             (work/'history.js').write_text('window.elecHistory=[{"kind":"balance","time":"2026-11-02T08:00","n":2500},{"kind":"balance","time":"2026-11-02T09:00","n":2600}];',encoding='utf8')
             (work/'state.js').write_text('window.elecState=null;',encoding='utf8')

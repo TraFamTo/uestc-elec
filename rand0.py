@@ -50,23 +50,23 @@ def card(s):
     label(note,100,190,184,12,'center')
     return image.point(lambda v:255 if v>=160 else 0,'1')
 
-def expired_card():
+def expired_card(desktop=False):
     from PIL import Image,ImageDraw,ImageFont
     from common import now
     face=str(Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/'msyhbd.ttc') if os.name=='nt' else '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'
     image=Image.new('L',(200,200),255)
     draw=ImageDraw.Draw(image)
     draw.rounded_rectangle((6,6,193,45),radius=7,fill=0)
-    for mid,text,n in [(25,'宿舍电费',22),(78,'登录已失效',31),(123,'请打开 NAS 看板',19),(149,'重新登录云中成电',19),(185,now()[5:].replace('T',' '),14)]:
+    for mid,text,n in [(25,'宿舍电费',22),(78,'登录已失效',31),(123,'请打开电费看板' if desktop else '请打开 NAS 看板',19),(149,'重新登录云中成电',19),(185,now()[5:].replace('T',' '),14)]:
         font=ImageFont.truetype(face,n)
         a,b,c,d=draw.textbbox((0,0),text,font=font)
         draw.text((round(100-(a+c)/2),round(mid-(b+d)/2)),text,font=font,fill=255 if mid==25 else 0)
     return image.point(lambda v:255 if v>=160 else 0,'1')
 
-def cast_expired(ip):
+def cast_expired(ip,desktop=False):
     if not ip or not valid_display(ip):return ''
     try:
-        run('send',expired_card().tobytes(),ip)
+        run('send',expired_card(desktop).tobytes(),ip)
         return '登录提醒已发送'
     except Exception:return '登录提醒投屏失败'
 
@@ -84,4 +84,6 @@ def cast(ip,folder=ROOT):
 if __name__=='__main__':
     from common import SETTINGS,DEFAULTS,send
     config=json.loads(SETTINGS.read_text(encoding='utf-8-sig')) if SETTINGS.exists() else DEFAULTS
-    send(display=cast(config.get('display',DEFAULTS['display'])))
+    import sys
+    ip=config.get('display',DEFAULTS['display'])
+    send(display=cast_expired(ip,True) if '--expired' in sys.argv else cast(ip))

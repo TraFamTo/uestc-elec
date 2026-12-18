@@ -2,6 +2,25 @@
 // Same controls as the desktop. The server owns the persistent ledger.
 window.elecNAS=(()=>{
   let signal,revision,inFlight=false,epoch=0,timer;
+  let quoteSignal,quoteTimer,quoteSeq=0,quoteState={};
+  function quoteUpdate(data){
+    quoteState=data;
+    quoteSignal?.(JSON.stringify(data));
+    clearTimeout(quoteTimer);
+    if(data.busy)quoteTimer=setTimeout(()=>quoteAction(),700);
+  }
+  async function quoteAction(raw){
+    const seq=++quoteSeq;
+    clearTimeout(quoteTimer);
+    try{
+      const data=await api('/quote',raw?JSON.parse(raw):undefined);
+      if(seq===quoteSeq)quoteUpdate(data);
+    }catch(e){
+      if(seq!==quoteSeq)return;
+      quoteUpdate({...quoteState,busy:false,ok:false,info:'请求未确认，请重新验证连接。'});
+      if(raw)quoteTimer=setTimeout(()=>quoteAction(),1500);
+    }
+  }
   async function api(path,data){
     const response=await fetch(path,data===undefined?{cache:'no-store'}:{
       method:'POST',headers:{'Content-Type':'application/json','X-Elec':'1'},body:JSON.stringify(data)
@@ -16,7 +35,7 @@ window.elecNAS=(()=>{
       poll(3000);return;
     }
     inFlight=true;
-    const seq=epoch;
+    const seq=epoch,q=quoteSeq;
     let delay=30000;
     try{
       const d=await api('/snapshot');
@@ -25,6 +44,7 @@ window.elecNAS=(()=>{
       revision=d.revision;
       window.accountSettings(d,api);
       window.schoolLogin(d,api);
+      if(q===quoteSeq)quoteUpdate(d.quote);
       signal(JSON.stringify(d));
       if(d.busy||d.auth)delay=d.busy?1200:5000;
     }catch(e){
@@ -40,6 +60,9 @@ window.elecNAS=(()=>{
   window.addEventListener('elec-refetch',()=>poll(80));
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll(100)});
   return {
+    quoteChanged:{connect:f=>{quoteSignal=f}},
+    quoteSnapshot:f=>f(JSON.stringify(quoteState)),
+    quoteAction,
     changed:{connect:f=>{signal=f}},
     snapshot:()=>{document.querySelector('#prompt').closest('label').hidden=true;load()},
     saveManual:(raw,done)=>{

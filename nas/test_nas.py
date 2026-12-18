@@ -28,6 +28,7 @@ def verify():
         assert not common.valid_display(ip)
     server.signin.CODE=server.DATA/'vnc-code-test'
     svc=server.Service()
+    svc.quote.start()
     svc.once=lambda visible:('ok',data['rows'][-1]['n'])
     svc.config['enabled']=False
     svc.config['display']='10.10.10.128'
@@ -53,6 +54,11 @@ def verify():
     assert call('/',auth=False)[0]==401
     assert call('/snapshot',auth=False)[0]==401
     assert call('/logs',auth=False)[0]==401
+    assert call('/quote',auth=False)[0]==401
+    assert call('/quote',dict(op='clear'),marker=False)[0]==403
+    assert call('/quote',dict(op='timer'))[0]==400
+    assert call('/quote_ui.js')[0]==200
+    assert call('/quote.gcm')[0]==404
     assert json.loads(call('/logs')[1])['events']==[]
     assert call('/signin',{'fresh':True},marker=False)[0]==403
     assert call('/dashboard.key')[0]==404
@@ -153,6 +159,11 @@ def verify():
             svc.fresh=False
             print('PASS manual login when session is not marked expired and authenticated log viewer')
             page.click('#settings')
+            page.click('#openQuote')
+            page.click('#qOn')
+            assert page.is_visible('#qKey')
+            assert 'NAS' in page.inner_text('#qSetup')
+            page.click('#qClose')
             page.click('#editAccount')
             assert page.input_value('#accountUser')=='elec'
             page.fill('#accountNew','test-password-1')
@@ -211,7 +222,7 @@ def verify():
         svc.once=broken
         with svc.lock:
             svc.request=True
-            svc.lock.notify()
+            svc.lock.notify_all()
         time.sleep(.3)
         assert mock.call_count==2
         state=json.loads(call('/snapshot')[1])
@@ -225,7 +236,7 @@ def verify():
             svc.once=lambda visible:('login',None)
             with svc.lock:
                 svc.next=time.time()-.5
-                svc.lock.notify()
+                svc.lock.notify_all()
             for i in range(200):
                 if expired.call_count:break
                 time.sleep(.01)
@@ -251,6 +262,58 @@ def verify():
         restored=account.Account(key)
         assert restored.verify(basic('other','different-test')) and not restored.verify(initial)
         print('PASS initial account, edits, immediate revocation and persistence')
+        with patch('quote_api.request') as dot:
+            updated=basic('other','different-test')
+            def fake(token,path,payload=None):
+                if path=='/devices':return [dict(id='fixture-0001',model='quote_0')]
+                if path.endswith('/status'):return dict(status=dict(battery='0%'))
+                if path.endswith('/settings'):return dict(interval=dict(powerMs=60000,batteryMs=3600000))
+                if path.endswith('/loop'):return dict(items=[dict(contentId='mindreset.image_api',taskKey='fixture-task-0001')])
+                if path.endswith('/image'):return dict(message='OK')
+                raise AssertionError(path)
+            dot.side_effect=fake
+            token='offline-fixture-only'
+            def operation(op,**kw):
+                assert call('/quote',dict(op=op,**kw),updated)[0]==200
+                for _ in range(150):
+                    res=json.loads(call('/quote',auth=updated)[1])
+                    if not res.get('busy'):break
+                    time.sleep(.04)
+                assert not res['busy'] and token not in str(res)
+                return res
+            q=operation('connect',token=token)
+            assert q['auth']=='有效' and q['level']=='0%' and not q['auto']
+            assert token.encode() not in svc.quote.store.path.read_bytes()
+            assert operation('bind',id=q['cards'][0]['id'])['ok']
+            assert operation('test')['tested']
+            assert operation('plan',auto=True)['auto']
+            assert operation('send')['ok'] and dot.call_args.args[2]['taskKey']=='fixture-task-0001'
+            svc.config['display']=''
+            svc.once=lambda visible:('ok',data['rows'][-1]['n'])
+            def collect_and_wait(manual):
+                dot.reset_mock()
+                with svc.lock:
+                    if manual:
+                        svc.last=0
+                        assert svc.change('/refresh',{})[0]==200
+                    else:
+                        svc.next=time.time()-.1
+                        svc.lock.notify_all()
+                for _ in range(200):
+                    with svc.lock:
+                        if dot.call_count and not svc.quote.state.get('busy'):break
+                    time.sleep(.05)
+                sends=[r for r in dot.call_args_list if r.args[1].endswith('/image')]
+                assert len(sends)==1 and sends[0].args[2]['refreshNow']
+                assert svc.events[-1]['source']=='Quote/0'
+                assert svc.events[-1]['message'].startswith('手动刷新' if manual else '定时采集')
+            collect_and_wait(False)
+            collect_and_wait(True)
+            print('PASS automatic and manual collection with unchanged balance each post once')
+            assert token.encode() not in call('/snapshot',auth=updated)[1]+call('/logs',auth=updated)[1]
+            assert not operation('off')['enabled']
+            assert not operation('clear')['saved']
+            print('PASS NAS Quote/0 storage, card, upload, status, access control and log privacy')
         service.shutdown()
 
 if __name__=='__main__':
@@ -264,5 +327,5 @@ if __name__=='__main__':
             (folder/'test_nas.py').write_bytes(Path(__file__).read_bytes())
             (folder/'testdata').mkdir()
             proc=subprocess.run([sys.executable,'-X','utf8','test_nas.py','child'],cwd=d,
-                    env={**os.environ,'ELEC_DATA':str(folder/'testdata')},input=json.dumps(snapshot()).encode(),timeout=60)
+                    env={**os.environ,'ELEC_DATA':str(folder/'testdata'),'ELEC_PROFILE':str(folder/'testdata')},input=json.dumps(snapshot()).encode(),timeout=60)
             sys.exit(proc.returncode)

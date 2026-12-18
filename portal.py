@@ -1,5 +1,7 @@
 """Read only the signed-in user's dorm balance from the official school API."""
 from pathlib import Path
+from contextlib import contextmanager
+import tempfile
 from decimal import Decimal
 import os
 import re
@@ -88,7 +90,7 @@ def read_page(page,visible,stop,on_sso=None):
     login_since=None
     switched=False
     while time.monotonic()<end:
-        if stop(): raise InterruptedError()
+        if stop() or (visible and page.is_closed()): raise InterruptedError()
         if results:
             try:return balance(results[0].json())
             except (KeyError,TypeError,ValueError):
@@ -113,11 +115,32 @@ def read_page(page,visible,stop,on_sso=None):
             raise QueryError('自动认证未完成，请手动重新登录学校') from None
     raise QueryError('学校登录超时')
 
-def collect(visible=False,stop=lambda:False):
-    with sync_playwright() as p:
-        ctx=context(p,visible)
+@contextmanager
+def login_profile(fresh,profile):
+    previous=profile.with_name(profile.name+'.previous')
+    if not profile.exists() and previous.exists():previous.rename(profile)
+    if not fresh:
+        yield profile
+        return
+    # Replace this app's profile only after a successful authentication.
+    profile.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=profile.parent,prefix='reauth-') as tmp:
+        new=Path(tmp)/'new'
+        yield new
+        if profile.exists():profile.rename(previous)
+        try:new.rename(profile)
+        except OSError:
+            if previous.exists():previous.rename(profile)
+            raise
+        if previous.exists():previous.rename(Path(tmp)/'old')
+
+def collect(visible=False,stop=lambda:False,fresh=False,on_sso=None):
+    with login_profile(visible and fresh,PROFILE) as profile, sync_playwright() as p:
+        ctx=context(p,visible,profile)
         try:
             page=ctx.pages[0] if ctx.pages else ctx.new_page()
-            return read_page(page,visible,stop)
+            value=read_page(page,visible,stop,on_sso)
+            if stop():raise InterruptedError()
+            return value
         finally:
             ctx.close()

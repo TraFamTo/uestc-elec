@@ -502,7 +502,7 @@ window.saveView=()=>JSON.stringify({
   draft:$('modal').open?{id:editing?key(editing):null,kind:$('kind').value,
     time:$('time').value,value:$('value').value}:null,
   prefs:$('preferences').open?{room:$('roomName').value,minutes:$('minutes').value,display:$('display').value,
-    threshold:$('threshold').value,enabled:$('enabled').checked,prompt:$('prompt').checked}:null
+    rand:$('randSwitch')?.checked,threshold:$('threshold').value,enabled:$('enabled').checked,prompt:$('prompt').checked}:null
 });
 function restoreView(v){
   if(!['balances','intervals','energy','usage'].includes(v.view))return;
@@ -522,16 +522,26 @@ function restoreView(v){
       $('roomName').value=v.prefs.room;
       for(const k of ['threshold','minutes','display'])$(k).value=v.prefs[k]??'';
       for(const k of ['prompt','enabled'])$(k).checked=v.prefs[k];
+      if($('randSwitch')&&typeof v.prefs.rand==='boolean'){
+        $('randSwitch').checked=v.prefs.rand;
+        $('display').disabled=!v.prefs.rand;
+      }
     }
   });
 }
 if(managed){
   const connect=bridge=>{
     bookBridge=bridge;
-    let config,restored=false;
+    let config,restored=false,latest;
+    const schoolUpdate=()=>window.schoolLogin(latest,async path=>{
+      if(path==='/logs')return {events:latest.events||[],busy:latest.busy};
+      bridge.schoolCommand(path);
+    });
     function update(payload){
       const d=JSON.parse(payload);
       config=d.config;
+      latest=d;
+      if(!nas&&window.schoolLogin)schoolUpdate();
       if(d.book&&(!bookLoaded||nas)){
         dismissed.clear();
         mine=d.book.rows;
@@ -556,12 +566,29 @@ if(managed){
     }
     bridge.changed.connect(update);
     bridge.snapshot(update);
+    if(!nas&&bridge.schoolCommand){
+      const schoolScript=document.createElement('script');
+      schoolScript.src='nas/signin.js';
+      schoolScript.onload=()=>{if(latest)schoolUpdate()};
+      document.head.append(schoolScript);
+    }
+    if(bridge.quoteAction){
+      const quoteScript=document.createElement('script');
+      quoteScript.src='quote_ui.js';
+      quoteScript.onload=()=>window.initQuote(bridge);
+      document.head.append(quoteScript);
+    }
     $('refresh').hidden=$('settings').hidden=false;
     $('refresh').onclick=()=>{demo=false;bridge.refresh()};
     $('settings').onclick=()=>{
       $('roomName').value=config.room;
       for(const k of ['threshold','minutes','display'])$(k).value=config[k]??'';
       for(const k of ['prompt','enabled'])$(k).checked=config[k];
+      if($('randSwitch')){
+        $('randSwitch').checked=!!config.display;
+        $('display').value=config.display||localStorage.getItem('uestc-elec.rand.address')||'';
+        $('display').disabled=!config.display;
+      }
       $('preferences').showModal();
     };
     $('closeprefs').onclick=()=>$('preferences').close();
@@ -569,11 +596,13 @@ if(managed){
       e.preventDefault();
       const room=$('roomName').value.trim();
       if(!room)return;
-      const display=$('display').value.trim();
+      const display=$('display').disabled?'':$('display').value.trim();
+      if($('randSwitch')?.checked&&!display){alert('启用 RAND 0 时请填写局域网 IP。');return}
       const octets=display.split('.').map(Number);
       if(display&&(!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(display)||octets.length!==4||octets.some(v=>v>255||v<0||!Number.isInteger(v))||octets.join('.')!==display||[0,255].includes(octets[3]))){
         alert('请输入有效的局域网 IPv4 地址，留空可关闭投屏。');return;
       }
+      if($('randSwitch')&&$('display').value.trim())localStorage.setItem('uestc-elec.rand.address',$('display').value.trim());
       bridge.configure(JSON.stringify({room,display,minutes:+$('minutes').value,enabled:$('enabled').checked,prompt:$('prompt').checked,threshold:+$('threshold').value}));
       $('preferences').close();
     };

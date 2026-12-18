@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import Condition, Thread
 import ipaddress, hashlib, json, os, ssl, subprocess, time
 import common, manual, signin, account
+from quote_service import QuoteService
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('ELEC_DATA', '/data'))
@@ -16,6 +17,7 @@ LOGIN = DATA/'login.request'
 RESULT = DATA/'login.result'
 EVENTS = DATA/'collection-events.json'
 PAGES = {'/':'index.html','/app.js':'app.js','/style.css':'style.css','/nas.js':'nas.js','/signin.js':'signin.js','/account.js':'account.js',
+         '/quote_ui.js':'quote_ui.js',
          '/school':'school.html','/school.js':'school.js',
          '/ledger.js':'ledger.js','/tariff.js':'tariff.js'}
 MIME = {'.js':'application/javascript','.css':'text/css','.html':'text/html'}
@@ -49,6 +51,7 @@ class Service:
         self.busy=False
         self.request=False
         self.auth=(DATA/'login.required').exists() or not (DATA/'school.ok').exists()
+        self.quote=QuoteService(self,DATA,Path(os.environ.get('ELEC_PROFILE','/profile')))
         self.last=0
         self.fresh=False
         self.loginResult=None
@@ -81,10 +84,11 @@ class Service:
         message=self.message
         if low:message='余额偏低 · '+message
         return dict(rows=data,book=book,revision=rev(book),config=self.config,busy=self.busy,auth=self.auth,loginActive=self.screen.active,firstLogin=not (DATA/'school.ok').exists(),
-                    schoolState=self.session,checked=self.checked,
+                    schoolState=self.session,checked=self.checked,quote=self.quote.state.copy(),
                     state=dict(updated=self.updated,next=formatted(self.next),message=message))
 
     def change(self,path,d):
+        if path=='/quote':return self.quote.change(d)
         if path=='/signin/stop':
             if self.screen.active:self.screen.cancel.set()
             return 200,{}
@@ -199,6 +203,9 @@ class Service:
                 self.record(source,result,detail,started)
                 self.last=time.monotonic()
                 self.busy=False
+                if result in ('ok','login'):
+                    self.quote.collected(visible or source=='手动刷新',result=='login')
+                self.lock.notify_all()
                 if self.config['enabled']:self.next=time.time()+self.config['minutes']*60
                 msg=self.message
                 ip=self.config['display'] if msg in ('刷新成功','学校登录已失效') else ''
@@ -262,11 +269,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(403,{})
                 length=int(self.headers.get('Content-Length',0))
                 if not 0<length<=2_000_000:return self.reply(413,{})
+                if path=='/quote' and length>4096:return self.reply(413,{})
                 d=json.loads(self.rfile.read(length))
                 if type(d)!=dict:raise ValueError()
                 if path=='/account':code,obj=self.server.account.change(d)
                 else:
                     with svc.lock:code,obj=svc.change(path,d)
+            elif path=='/quote':
+                with svc.lock:code,obj=200,svc.quote.state.copy()
             elif path=='/logs':
                 with svc.lock:code,obj=200,dict(events=svc.events[::-1],busy=svc.busy)
             elif path=='/snapshot':
@@ -302,6 +312,7 @@ def main():
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert,key)
     httpd.socket=ctx.wrap_socket(httpd.socket,server_side=True)
+    svc.quote.start()
     Thread(target=svc.run,daemon=True).start()
     httpd.serve_forever()
 

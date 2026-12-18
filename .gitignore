@@ -15,6 +15,10 @@ state.js
 *.tar*
 *.whl
 *.key
+*.gcm
+*.dpapi
+quote.key
+*.local
 *.pem
 *.crt
 *.pfx
