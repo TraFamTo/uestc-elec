@@ -110,6 +110,8 @@ Windows 可用 `python -m unittest test_quote` 和 `python test_quote_ui.py` 测
 
 在安装了桌面依赖的环境执行 `python test_persistence.py`、`python test_ui.py` 和 `python test_tray.py`。运行 `node test_ledger.js` 验证计费和充值识别，运行 `python test_portal.py` 验证余额接口和自动登录，运行 `python nas/test_nas.py` 验证模拟账本与后台接口。测试默认无需学校账号。GitHub Actions 使用断网容器检查余额查询、会话恢复、登录画面、点击及重试。
 
-本仓库当前提供的全部版本均采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。第三方依赖和数据保留各自的许可。
+## 许可证
 
-2026-12-21 重新发布时统一了项目许可。此前已按 MIT 许可取得的副本不受此次变更影响。
+本项目采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。源码公开，允许独立用户使用、修改、分发和销售。第 2 条排除了 Anthropic, PBC 及其定义的相关主体，分发时须保留该条款。该许可证不符合 OSI 的开源定义。
+
+所有发布标签中的项目代码均使用 MITNC-1.0。第三方依赖和数据保留各自的许可。2026-12-21 重新发布时统一了项目许可。此前已按 MIT 许可取得的副本不受此次变更影响。
