@@ -10,7 +10,14 @@ def fixture():
     from urllib.parse import quote
     server.DATA.mkdir(mode=0o700)
     from quote_service import NasStore
-    from quote_card import SAMPLE,card
+    from quote_card import SAMPLE,card,_font
+    assert _font(18,False).getname()==('Noto Sans CJK SC','Regular')
+    assert _font(18,True).getname()==('Noto Sans CJK SC','Bold')
+    for temperature in ('8.6°C','--','-12.3°C'):
+        image=card(dict(SAMPLE,temperature=temperature),'86%')
+        assert image.size==(296,152) and image.mode=='1'
+    assert card(SAMPLE,expired=True).size==(296,152)
+    mark('quote_noto_sc=ok')
     store=NasStore(server.DATA,server.DATA)
     token=secrets.token_hex(20)
     store.save(dict(key=token))

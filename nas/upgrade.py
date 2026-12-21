@@ -1,6 +1,6 @@
 """Install dashboard changes, reuse the NAS volumes, and check the actual service."""
 import base64,hashlib,json,secrets,shlex,zlib
-from deploy import source,pack,snapshot,runtime as runtime_source
+from deploy import ssh_source,pack,snapshot,runtime as runtime_source
 from connect import BASE,ssh
 from sync import MERGE
 import build
@@ -109,10 +109,12 @@ for target in ['127.0.0.1','__LAN_IP__']:
             print('STATUS '+('loopback' if target.startswith('127.') else 'lan')+'=ok')
 """
 def package(data):
-    payload={'image.tar.gz':pack(source()),
+    payload={'image.tar.gz':pack(ssh_source()),
              'merge.dat':base64.b64encode(zlib.compress(json.dumps(data).encode())),
              'seed.json':json.dumps(data).encode(),
              'runtime':runtime_source()}
+    # SSH images already include Noto in the application layer.
+    payload['runtime']=payload['runtime'].replace(b' fonts-noto-cjk ',b' ')
     local=BASE/'wheels.local.arm64'
     wheels={p.name:p.read_bytes() for p in local.glob('*.whl')}
     if len(wheels)==5 and all(any(k in n.lower() for n in wheels) for k in ['playwright','pillow','greenlet','pyee','typing_extensions']):
@@ -191,7 +193,7 @@ def main(web_only=False):
     build.REPORT.write_text('starting\n',encoding='utf8')
     args=ssh()
     data=None if web_only else snapshot()
-    parts={'image.tar.gz':pack(source())} if web_only else package(data)
+    parts={'image.tar.gz':pack(ssh_source())} if web_only else package(data)
     parts['test_screen.py']=(BASE/'test_screen.py').read_bytes()
     target='/tmp/uestc-elec-'+secrets.token_hex(12)
     parts['install.sh']=install(data,parts,web_only).replace('__LAN_IP__',args[-1]).encode()

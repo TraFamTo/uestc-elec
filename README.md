@@ -79,6 +79,8 @@ docker compose ps
 
 **RAND 0**　在设备上进入投屏模式，在看板设置中勾选「启用 RAND 0 投屏」，填写同一可信局域网内的设备 IPv4 地址并保存。取消勾选后保存即可关闭。
 
+Docker 版的 Quote/0 预览和投屏使用 [Noto Sans CJK](https://github.com/notofonts/noto-cjk) 简体中文常规体和粗体，字体保留原许可。Compose 构建时自动安装。Windows SSH 部署工具首次更新时下载并校验 Debian 字体包，随后复用本机缓存，仅将所需字体和许可随程序发送到 NAS。
+
 **Quote/0**　使用 [Dot 个人 API](https://dot.mindreset.tech/docs/service/open/get_api)，需要能访问 Dot 云端。只在确认可信的看板窗口或 HTTPS 页面中输入个人密钥。
 
 1. 打开「设置 → Quote/0 云端投屏设置」，勾选连接，输入密钥后点「保存并验证」。输入框随即清空。之后留空可验证已保存的密钥。

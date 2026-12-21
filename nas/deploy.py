@@ -33,6 +33,48 @@ def source():
     files['index.html']=html.encode()
     return files
 
+def ssh_source():
+    """Existing SSH runtimes predate Noto. Supply only the two faces and their notice."""
+    import hashlib, tempfile, urllib.request
+    files=source()
+    package='fonts-noto-cjk_20220127+repack1-1_all.deb'
+    digest='4a2515eb6db3978b897fef9709ed0d2b1f4c6c4df4d83d6c4ef65f71f1b1f502'
+    cached=BASE/'fonts.local.cache'/package
+    def valid(path):
+        return (path.is_file() and path.stat().st_size==56547048
+                and hashlib.sha256(path.read_bytes()).hexdigest()==digest)
+    if not valid(cached):
+        print('正在下载并校验 Debian Noto CJK 字体包…',flush=True)
+        cached.parent.mkdir(exist_ok=True)
+        url='https://deb.debian.org/debian/pool/main/f/fonts-noto-cjk/'+package
+        with tempfile.TemporaryDirectory(dir=cached.parent) as folder:
+            tmp=Path(folder)/package
+            with urllib.request.urlopen(url,timeout=60) as response:
+                tmp.write_bytes(response.read(56547049))
+            if not valid(tmp):
+                raise ValueError('Noto CJK 字体包校验失败，已停止部署。')
+            tmp.replace(cached)
+
+    wanted={'./usr/share/fonts/opentype/noto/NotoSansCJK-'+weight+'.ttc'
+            for weight in ('Regular','Bold')}
+    wanted.add('./usr/share/doc/fonts-noto-cjk/copyright')
+    # Debian packages use ar framing. Read the verified data member without extracting paths.
+    with cached.open('rb') as package_file:
+        package_file.seek(8)
+        while header:=package_file.read(60):
+            size=int(header[48:58])
+            if header[:16].strip()==b'data.tar.xz':
+                with tarfile.open(fileobj=package_file, mode='r|xz') as archive:
+                    for member in archive:
+                        if member.name in wanted:
+                            files['quote-fonts/'+Path(member.name).name]=archive.extractfile(member).read()
+                            wanted.remove(member.name)
+                            if not wanted:return files
+                break
+            package_file.seek(size+size%2,1)
+    raise ValueError('Noto CJK 字体或许可文件不完整。')
+
+
 def pack(files):
     buf=io.BytesIO()
     with tarfile.open(mode='w:gz',fileobj=buf) as archive:

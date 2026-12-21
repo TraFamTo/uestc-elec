@@ -12,15 +12,26 @@ def battery_label(raw):
     if re.fullmatch(r'(?:100|[1-9]?\d)%',value):return value
     return '--'
 
+def _font(size, bold):
+    from PIL import ImageFont
+    if os.name=='nt':
+        face=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/('msyhbd.ttc' if bold else 'msyh.ttc')
+        return ImageFont.truetype(str(face),size)
+    # Debian's TTC face 2 is Simplified Chinese. SSH updates bundle both weights.
+    folder=Path(__file__).resolve().parent/'quote-fonts'
+    if not folder.is_dir():
+        folder=Path('/usr/share/fonts/opentype/noto')
+    face=folder/('NotoSansCJK-Bold.ttc' if bold else 'NotoSansCJK-Regular.ttc')
+    return ImageFont.truetype(str(face),size,index=2)
+
+
 def card(data, battery='--', sample=False, expired=False):
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
     image=Image.new('L',(296,152),255)
     pen=ImageDraw.Draw(image)
     def text(value,x,y,width,size,bold=False,white=False):
-        face=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts'/('msyhbd.ttc' if bold else 'msyh.ttc')
-        if os.name!='nt':face=Path('/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc')
         for n in range(size,7,-1):
-            font=ImageFont.truetype(str(face),n)
+            font=_font(n,bold)
             a,b,c,d=pen.textbbox((0,0),value,font=font)
             if c-a<=width:break
         pen.text((round(x-(a+c)/2),round(y-(b+d)/2)),value,font=font,fill=255 if white else 0)
