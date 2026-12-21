@@ -11,9 +11,10 @@ def runtime():
 def source():
     files={name:(ROOT/name).read_bytes() for name in
            ['common.py','manual.py','portal.py','ledger.js','app.js','tariff.js','style.css','rand0.py','rand0.js',
+            'THIRD_PARTY.md','weather_store.py','weather_data.py','weather_regions.json','weather_ui.js','weather_panel.html',
             'quote_schedule.py','quote_api.py','quote_store.py','quote_worker.py','quote_card.py','quote_ui.js']}
     files.update({name:(BASE/name).read_bytes() for name in
-                 ['Dockerfile','server.py','login.py','collector.py','seed.py','nas.js','signin.py','signin.js','school.js','school.html','account.py','account.js','quote_service.py','quote_crypto.js']})
+                 ['Dockerfile','server.py','login.py','collector.py','seed.py','nas.js','signin.py','signin.js','school.js','school.html','account.py','account.js','quote_service.py','quote_crypto.js','weather_service.py']})
     html=(ROOT/'index.html').read_text(encoding='utf8')
     html=html.replace('<script defer src="history.js"></script><script defer src="state.js"></script>','<script defer src="signin.js"></script><script defer src="account.js"></script><script defer src="nas.js"></script>')
     html=html.replace("connect-src 'none'","connect-src 'self'").replace(' qrc:','')
@@ -21,7 +22,9 @@ def source():
     html=html.replace('浏览器版的手动记录仅保存在当前浏览器。','正在连接 NAS…').replace('清水河</span>','清水河 · NAS</span>')
     # Reuse the login controls without navigating out of embedded NAS clients.
     controls=files['school.html'].decode().split('<main>',1)[1].split('</main>',1)[0]
-    html=html.replace("connect-src 'self'", "connect-src 'self'; img-src 'self' data:")
+    assert "img-src 'self' data:" in html
+    for name in ('weather_ui.js','weather_panel.html'):
+        files[name]=files[name].decode().replace('仅在本机预览','仅预览').replace('本机',' NAS ').encode()
     html=html.replace('<script defer src="signin.js">','<script defer src="school.js"></script><script defer src="signin.js">')
     html=html.replace('</body>', '<dialog id="schoolWindow" aria-label="云中成电登录"></dialog>'
                       +'<template id="schoolControls">'+controls+'</template></body>')

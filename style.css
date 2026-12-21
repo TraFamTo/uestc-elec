@@ -114,3 +114,16 @@ main>.heading{flex-wrap:wrap}
 .localLogin strong{font-size:17px;margin:0 0 4px}
 .localLogin .schoolActions{display:flex;gap:8px;white-space:nowrap}
 @media(max-width:600px){#schoolTools{flex:auto}.qRow{flex-wrap:wrap}.qGrid{grid-template-columns:1fr}.qRow input#qKey{flex:1;min-width:115px}.qMinutes{gap:4px}#quoteDialog{padding:14px}}
+
+#weatherPanel{outline:none;width:min(1110px,97vw);max-height:94vh;background:#f3f7f5;padding:0;overflow:auto}
+#weatherPanel::backdrop{background:#0c302b64}
+#weatherOpen{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-weight:600;color:#10614f;background:#f1f8f5}
+#weatherOpen span{font-size:19px}
+#weatherLine{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:10px 16px;margin:0 0 15px;border-radius:13px;background:#e5f3ed;border:1px solid #d9ebe3;color:#175649}
+#weatherLine[hidden]{display:none}
+#weatherLine b{font-size:17px}
+#weatherLine span{font-size:13px;color:#476b62}
+#weatherLine .wIssue{color:#92541a}
+#weatherLine button{background:transparent;padding:4px 6px;color:#10614f;font-weight:600;border:0;font-size:13px}
+#weatherLine button:hover{background:#fff9}
+#weatherCheck{margin-left:auto}

@@ -32,6 +32,7 @@ class Window(QWebEngineView):
 class Dashboard(QObject):
     changed=Signal(str)
     quoteChanged=Signal(str)
+    weatherChanged=Signal(str)
     incoming=Signal(dict)
     def __init__(self,app,test=False):
         super().__init__()
@@ -51,6 +52,7 @@ class Dashboard(QObject):
         self.restore=None
         self.busy=False
         self.quote_status={}
+        self.weather_status={}
         self.school={}
         self.win=Window()
         self.win.keepView=not test
@@ -105,6 +107,9 @@ class Dashboard(QObject):
             self.win.close()
         elif packet.get('action')=='show':
             self.show()
+        elif 'weather' in packet:
+            self.weather_status=packet['weather']
+            self.weatherChanged.emit(self.weatherSnapshot())
         elif 'quote' in packet:
             self.quote_status=packet['quote']
             self.quoteChanged.emit(self.quoteSnapshot())
@@ -124,6 +129,46 @@ class Dashboard(QObject):
     @Slot(result=str)
     def quoteSnapshot(self):
         return json.dumps(self.quote_status,ensure_ascii=False)
+
+    @Slot(result=str)
+    def weatherSnapshot(self):
+        return json.dumps(self.weather_status,ensure_ascii=False)
+
+    @Slot(result=str)
+    def weatherTemplate(self):
+        import weather_store as store
+        regions=store.read_json(store.REGION_FILE,{})
+        areas={p:{c:list(d) for c,d in cities.items()} for p,cities in regions.items()}
+        return json.dumps(dict(areas=areas,defaults=store.DEFAULT,
+             html=(ROOT/"weather_panel.html").read_text(encoding="utf8")),ensure_ascii=False)
+
+    @Slot(str)
+    def weatherAction(self,payload):
+        if not self.test and len(payload)<1024:
+            cmd=json.loads(payload)
+            if isinstance(cmd,dict) and cmd.get("op") in ("query","save"):
+                send(action="weather",cmd=cmd)
+
+    @Slot(str,result=str)
+    def weatherFrames(self,payload):
+        # Render with the same functions as the devices, with no API or device call.
+        import io,base64
+        from quote_card import card as quote_card,battery_label
+        from rand0 import card as rand_card
+        if len(payload)>1200:return "{}"
+        d=json.loads(payload)
+        data={k:str(d.get(k,"--"))[:28] for k in ("balance","date","daily","remaining")}
+        data["sparse"]=bool(d.get("sparse"))
+        data["shift"]=d.get("shift",0)
+        def png(frame):
+            buf=io.BytesIO()
+            frame.save(buf,format="PNG")
+            return "data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()
+        temp=str(d.get("temp","--"))[:10]
+        return json.dumps(dict(
+            quote=png(quote_card(dict(data,temperature=temp if d.get("quote") else ""),
+                       battery_label(self.quote_status.get("level","")))),
+            rand=png(rand_card(dict(data,temperature=temp if d.get("rand") else "")))))
 
     @Slot(str)
     def schoolCommand(self,action):

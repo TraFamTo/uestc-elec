@@ -566,6 +566,12 @@ if(managed){
     }
     bridge.changed.connect(update);
     bridge.snapshot(update);
+    if(bridge.weatherAction){
+      const script=document.createElement("script");
+      script.src="weather_ui.js";
+      script.onload=()=>window.initWeather(bridge);
+      document.head.append(script);
+    }
     if(!nas&&bridge.schoolCommand){
       const schoolScript=document.createElement('script');
       schoolScript.src='nas/signin.js';

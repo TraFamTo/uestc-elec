@@ -21,6 +21,11 @@ def fixture():
     (server.DATA/'login.required').touch()
     svc=server.Service()
     svc.config.update(enabled=False,display='')
+    svc.weather.config.update(enabled=False)
+    assert server.weather_service.template()['areas']
+    frames=server.weather_service.frames(dict(quote=True,rand=True,temp='--'),'')
+    assert all(img.startswith('data:image/png;base64,') for img in frames.values())
+    mark('weather_preview=ok')
     svc.next=None
     portal.URL='data:text/html,'+quote('<html><body style="background:rgb(16,160,96);height:100vh;margin:0" onclick="document.body.style.background=\'rgb(210,40,32)\'">TEST</body></html>')
     token=secrets.token_hex(20)
@@ -55,6 +60,7 @@ def fixture():
             for step in range(2):
                 stage='render'
                 page.goto(base+'/')
+                page.wait_for_selector('#weatherOpen',state='attached')
                 page.wait_for_selector('#openQuote',state='attached')
                 page.wait_for_selector('#schoolWindow[open]',timeout=12000)
                 assert len(page.context.pages)==1

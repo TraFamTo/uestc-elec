@@ -40,6 +40,8 @@ class QuoteTray(QObject,Schedule):
         self.notify()
         self.job=self.child(self,'quote_worker.py',[],self.receive,self.end)
         self.job.start()
+        if hasattr(self.host,"weather") and op in (*EVENTS,"send"):
+            cmd=dict(cmd,temperature=self.host.weather.for_screen("quote"))
         self.job.send(**cmd)
         self.watch.start(70000)
 

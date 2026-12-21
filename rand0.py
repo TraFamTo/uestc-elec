@@ -36,8 +36,14 @@ def card(s):
     draw.polygon([(20,9),(13,19),(18,19),(16,27),(25,16),(20,16)],fill=255)
     label('电费余额',32,18,69,15,bold=True,color=255)
     label(s['date'],186,18,85,13,'right',color=255)
-    label(s['balance'],88,67,152,49,'center',True)
-    label('元',181,78,20,17,'center',True)
+    if s.get("temperature"):
+        label(s["balance"],58,66,102,35,"center",True)
+        label("元",120,75,16,14,"center",True)
+        label(s["temperature"],162,58,62,17,"center",True)
+        label("室外",162,80,60,13,"center")
+    else:
+        label(s['balance'],88,67,152,49,'center',True)
+        label('元',181,78,20,17,'center',True)
     draw.line((9,101,190,101),fill=0,width=2)
     label('日均',11,121,38,17)
     label(s['daily'],188,121,132,23,'right',True)
@@ -70,11 +76,11 @@ def cast_expired(ip,desktop=False):
         return '登录提醒已发送'
     except Exception:return '登录提醒投屏失败'
 
-def cast(ip,folder=ROOT):
+def cast(ip,folder=ROOT,temperature=""):
     if not ip:return ''
     if not valid_display(ip):return '投屏地址有误'
     try:
-        raw=card(summary(folder)).tobytes()
+        raw=card(dict(summary(folder),temperature=temperature)).tobytes()
         if len(raw)!=5000:raise ValueError()
         run('send',raw,ip)
         return '投屏已发送'
@@ -86,4 +92,5 @@ if __name__=='__main__':
     config=json.loads(SETTINGS.read_text(encoding='utf-8-sig')) if SETTINGS.exists() else DEFAULTS
     import sys
     ip=config.get('display',DEFAULTS['display'])
-    send(display=cast_expired(ip,True) if '--expired' in sys.argv else cast(ip))
+    temp=sys.argv[2] if len(sys.argv)==3 and sys.argv[1]=="--temperature" else ""
+    send(display=cast_expired(ip,True) if '--expired' in sys.argv else cast(ip,temperature=temp))

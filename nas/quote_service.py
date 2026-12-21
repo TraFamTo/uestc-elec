@@ -78,6 +78,7 @@ class QuoteService(Schedule):
                     elif self.host.busy and not self.expired:lock.wait(2)
                     else:self.run(self.wake_command())
                 cmd,self.command=self.command,None
+                cmd=dict(cmd,temperature=self.host.weather.for_screen('quote'))
             started=time.monotonic()
             try:result=execute(cmd,self.store,self.folder)
             except Exception:result=dict(ok=False,info='操作失败，请重试。',auth='暂时无法验证')

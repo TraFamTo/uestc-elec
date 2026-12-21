@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Condition, Thread
 import ipaddress, hashlib, json, os, ssl, subprocess, time
+import weather_service
 import common, manual, signin, account
 from quote_service import QuoteService
 
@@ -17,7 +18,7 @@ LOGIN = DATA/'login.request'
 RESULT = DATA/'login.result'
 EVENTS = DATA/'collection-events.json'
 PAGES = {'/':'index.html','/app.js':'app.js','/style.css':'style.css','/nas.js':'nas.js','/signin.js':'signin.js','/account.js':'account.js',
-         '/quote_ui.js':'quote_ui.js',
+         '/quote_ui.js':'quote_ui.js','/weather_ui.js':'weather_ui.js',
          '/school':'school.html','/school.js':'school.js',
          '/ledger.js':'ledger.js','/tariff.js':'tariff.js'}
 MIME = {'.js':'application/javascript','.css':'text/css','.html':'text/html'}
@@ -51,6 +52,7 @@ class Service:
         self.busy=False
         self.request=False
         self.auth=(DATA/'login.required').exists() or not (DATA/'school.ok').exists()
+        self.weather=weather_service.WeatherService(self,DATA)
         self.quote=QuoteService(self,DATA,Path(os.environ.get('ELEC_PROFILE','/profile')))
         self.last=0
         self.fresh=False
@@ -84,10 +86,11 @@ class Service:
         message=self.message
         if low:message='余额偏低 · '+message
         return dict(rows=data,book=book,revision=rev(book),config=self.config,busy=self.busy,auth=self.auth,loginActive=self.screen.active,firstLogin=not (DATA/'school.ok').exists(),
-                    schoolState=self.session,checked=self.checked,quote=self.quote.state.copy(),
+                    schoolState=self.session,checked=self.checked,quote=self.quote.state.copy(),weather=self.weather.state(),
                     state=dict(updated=self.updated,next=formatted(self.next),message=message))
 
     def change(self,path,d):
+        if path=='/weather':return self.weather.change(d)
         if path=='/quote':return self.quote.change(d)
         if path=='/signin/stop':
             if self.screen.active:self.screen.cancel.set()
@@ -162,6 +165,7 @@ class Service:
                 self.busy=True
                 self.next=None
                 self.request=False
+                self.weather.request(self.weather.config,automatic=source=='定时采集')
                 self.status('等待学校登录' if visible else '正在刷新')
             failure='采集失败，请查看采集日志'
             try:result,n=self.once(visible)
@@ -201,6 +205,9 @@ class Service:
                 self.fresh=False
                 detail='自动登录成功，已刷新余额' if self.renewing and result=='ok' else self.message
                 self.record(source,result,detail,started)
+                if result=='ok' and self.weather.pending():
+                    self.lock.wait_for(lambda:not self.weather.pending(),timeout=5)
+                temp=self.weather.for_screen('rand')
                 self.last=time.monotonic()
                 self.busy=False
                 if result in ('ok','login'):
@@ -212,7 +219,7 @@ class Service:
             if ip:
                 from rand0 import cast,cast_expired
                 cast_started=time.monotonic()
-                note=cast_expired(ip) if result=='login' else cast(ip,DATA)
+                note=cast_expired(ip) if result=='login' else (cast(ip,DATA,temp) if temp else cast(ip,DATA))
                 try:atomic(DATA/'refresh.result',json.dumps(dict(time=common.now(),result=result,cast=note),ensure_ascii=False))
                 except OSError:pass
                 with self.lock:
@@ -269,12 +276,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(403,{})
                 length=int(self.headers.get('Content-Length',0))
                 if not 0<length<=2_000_000:return self.reply(413,{})
-                if path=='/quote' and length>4096:return self.reply(413,{})
+                if path in ('/quote','/weather','/weather/frames') and length>4096:return self.reply(413,{})
                 d=json.loads(self.rfile.read(length))
                 if type(d)!=dict:raise ValueError()
-                if path=='/account':code,obj=self.server.account.change(d)
+                if path=='/weather/frames':
+                    with svc.lock:level=svc.quote.state.get('level','')
+                    code,obj=200,weather_service.frames(d,level)
+                elif path=='/account':code,obj=self.server.account.change(d)
                 else:
                     with svc.lock:code,obj=svc.change(path,d)
+            elif path=='/weather/template':
+                code,obj=200,weather_service.template()
+            elif path=='/weather':
+                with svc.lock:code,obj=200,svc.weather.state()
             elif path=='/quote':
                 with svc.lock:code,obj=200,svc.quote.state.copy()
             elif path=='/logs':

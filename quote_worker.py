@@ -138,6 +138,7 @@ def execute(cmd,store,folder=ROOT):
             from rand0 import summary
             try:data=summary(folder)
             except Exception:raise Problem('没有可用的余额记录，请先刷新余额。') from None
+            if cmd.get("temperature"):data["temperature"]=cmd["temperature"]
         image=card(data,out['level'],op=='test',expired)
         client.display(cfg['task'],image,immediate=True)
         out['uploaded']=now()

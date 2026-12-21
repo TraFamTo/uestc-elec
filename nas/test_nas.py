@@ -53,6 +53,12 @@ def verify():
         return r.status,msg
     assert call('/',auth=False)[0]==401
     assert call('/snapshot',auth=False)[0]==401
+    for endpoint in ('/weather','/weather/template','/weather_ui.js'):
+        assert call(endpoint,auth=False)[0]==401
+        assert call(endpoint)[0]==200
+    assert call('/weather/frames',{},auth=False)[0]==401
+    assert call('/weather/frames',{},marker=False)[0]==403
+    assert call('/weather',dict(op='save',config={}))[0]==400
     assert call('/logs',auth=False)[0]==401
     assert call('/quote',auth=False)[0]==401
     assert call('/quote',dict(op='clear'),marker=False)[0]==403
@@ -147,6 +153,22 @@ def verify():
             svc.auth=False
             page.goto(base)
             page.wait_for_selector('#reauth:enabled')
+            page.click('#settings')
+            page.click('#weatherOpen')
+            page.wait_for_selector('#weatherPanel #provider')
+            assert '中央气象台' in page.inner_text('#weatherPanel #provider')
+            assert not page.is_checked('#weatherPanel #enabled')
+            page.click('#weatherPanel #enabled + .track')
+            page.click('#weatherPanel #preview')
+            for device,width in [('quote',296),('rand',200)]:
+                img=page.locator('#weatherPanel #'+device+'Face')
+                img.wait_for()
+                page.wait_for_function('(img)=>img.naturalWidth>0',arg=img.element_handle())
+                assert img.evaluate('img=>img.naturalWidth')==width
+            page.click('#weatherPanel #close')
+            page.click('#weatherPanel #exit')
+            page.click('#closeprefs')
+            print('PASS weather settings, attribution and offline previews')
             page.click('#openLogs')
             page.wait_for_selector('#collectionLog[open]')
             page.wait_for_function("document.querySelector('#logNote').textContent.includes('暂无记录')")
@@ -189,6 +211,30 @@ def verify():
             browser.close()
             print('PASS NAS browser dashboard, settings and reload')
         state=json.loads(call('/snapshot')[1])
+    import weather_store as ws
+    cfg=dict(ws.DEFAULT,enabled=True,quote=True,rand=True)
+    observed=dict(at=common.now().replace('T',' '),value=0.0,series=[['12-01 12:00',0]]*24)
+    cache=server.DATA/'weather-cache.local.json'
+    def fixture(settings,**reply):
+        ws.atomic(cache,{'places':{'|'.join(ws.identity(settings)):dict(time=time.time(),**reply)}})
+    def weather(op,settings):
+        code,body=call('/weather',dict(op=op,config=settings))
+        assert code==200
+        with svc.lock:assert svc.lock.wait_for(lambda:not svc.weather.target,timeout=5)
+        return json.loads(call('/weather')[1])
+    fixture(cfg,data=observed)
+    assert weather('save',cfg)['data']==observed
+    assert server.Service().weather.for_screen('quote')=='0.0°C'
+    assert svc.weather.for_screen('rand')=='0.0°C'
+    draft=dict(cfg,source='open')
+    fixture(draft,error='test')
+    assert weather('query',draft)['preview']['error']
+    assert svc.weather.config==cfg and svc.weather.data==observed
+    fixture(cfg,error='test')
+    assert weather('query',cfg)['error'] and svc.weather.for_screen('quote')=='--'
+    assert not weather('save',dict(cfg,enabled=False))['data']
+    assert svc.weather.for_screen('rand')==''
+    print('PASS geolocation preview, zero degrees, weather failures and persistence')
     mark={'revision':state['revision'],'book':dict(state['book'],dismissed=['sample'])}
     assert call('/manual',mark)[0]==200 and call('/manual',mark)[0]==409
     with patch('rand0.cast',return_value='投屏已发送') as mock:

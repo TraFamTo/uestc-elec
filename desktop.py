@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject,QTimer,QLockFile,QProcess,Qt,Slot
 from PySide6.QtNetwork import QLocalSocket,QLocalServer
 from PySide6.QtWidgets import QSystemTrayIcon,QMenu
 from tray_icon import application
+from weather_tray import WeatherTray
 from quote_tray import QuoteTray,ACTIONS
 from common import ROOT,SETTINGS,DEFAULTS,CN,now,rows,save,write_js,validate,settings
 
@@ -86,10 +87,16 @@ class Host(QObject):
         self.timer=QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.tick)
+        self.weather=WeatherTray(self,Child)
+        self.deferred_cast=None
+        self.cast_wait=QTimer(self)
+        self.cast_wait.setSingleShot(True)
+        self.cast_wait.timeout.connect(self.release_casts)
         self.quote=QuoteTray(self,Child)
         self.publish()
         if not test:
             self.tray.show()
+            if manual_start:QTimer.singleShot(400,self.weather.request)
             if self.config['enabled'] and not manual_start:QTimer.singleShot(350,lambda:self.refresh(False))
 
     def tick(self):
@@ -121,6 +128,7 @@ class Host(QObject):
     def initial(self):
         self.ui.send(config=self.config,busy=self.job is not None,state=self.state,view=self.view,school=self.school)
         self.quote.notify()
+        self.weather.notify()
 
     def notify(self):
         if self.ui:self.ui.send(config=self.config,busy=self.job is not None,state=self.state,school=self.school)
@@ -143,6 +151,7 @@ class Host(QObject):
         elif msg.get('action')=='reauth':self.refresh(True,True)
         elif msg.get('action')=='cancelLogin' and self.job and self.school['loginActive']:
             self.job.send(action='stop')
+        elif msg.get('action')=='weather':self.weather.command(msg.get('cmd'))
         elif msg.get('action')=='quote' and msg.get('cmd',{}).get('op') in ACTIONS:
             self.quote.run(msg['cmd'])
         elif msg.get('action')=='remember' and isinstance(msg.get('view'),str):
@@ -187,6 +196,7 @@ class Host(QObject):
     @Slot()
     def refresh(self,manual=True,fresh=False):
         if self.job or self.closing:return
+        self.release_casts()
         self.manual_refresh=manual
         self.started=time.monotonic()
         self.source='学校登录' if fresh else ('手动刷新' if manual else '定时采集')
@@ -201,6 +211,7 @@ class Host(QObject):
         self.message='等待学校登录' if fresh else '正在刷新'
         self.publish()
         self.job.start()
+        self.weather.request(automatic=not manual)
 
     def received(self,msg):
         if self.closing:return
@@ -237,8 +248,10 @@ class Host(QObject):
                 self.last=n
                 self.school.update(schoolState='valid',auth=False,checked=now())
                 result='ok'
-                self.quote.collected(self.manual_refresh)
-                self.cast(False)
+                self.deferred_cast=self.manual_refresh
+                if self.weather.job and self.weather.config['enabled'] and (self.weather.config['quote'] or self.weather.config['rand']):
+                    self.cast_wait.start(4000)
+                else:self.release_casts()
                 low=self.config['threshold']>0 and n<=self.config['threshold']*100
                 if low and not self.notified and not self.test:
                     self.tray.showMessage('宿舍电费余额较低','剩余 %.2f 元'%(n/100))
@@ -256,13 +269,21 @@ class Host(QObject):
         self.schedule()
         self.publish()
 
+    def release_casts(self):
+        if self.deferred_cast is None or self.closing:return
+        self.cast_wait.stop()
+        manual,self.deferred_cast=self.deferred_cast,None
+        self.quote.collected(manual)
+        self.cast(False)
+
     def cast(self,expired):
         if self.test or not self.config['display']:return
         if self.caster:
             self.pending_display=expired
             return
         self.display_start=time.monotonic()
-        self.caster=Child(self,'rand0.py',['--expired'] if expired else [],self.on_display,self.end_display)
+        args=['--expired'] if expired else ['--temperature',self.weather.for_screen('rand')]
+        self.caster=Child(self,'rand0.py',args,self.on_display,self.end_display)
         self.caster.start()
 
     def on_display(self,msg):
@@ -282,6 +303,8 @@ class Host(QObject):
     def quit(self):
         if self.closing:return
         self.closing=True
+        self.cast_wait.stop()
+        self.weather.stop()
         self.quote.stop()
         self.timer.stop()
         self.due=None
@@ -290,7 +313,7 @@ class Host(QObject):
         self.finish()
 
     def finish(self):
-        if self.ui or self.job or self.caster or self.quote.job:return
+        if self.ui or self.job or self.caster or self.quote.job or self.weather.job:return
         self.message='已退出'
         self.publish()
         self.tray.hide()

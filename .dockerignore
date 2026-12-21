@@ -34,3 +34,10 @@ nas/*
 !nas/nas.css
 !nas/quote_service.py
 !nas/quote_crypto.js
+!weather_store.py
+!weather_data.py
+!weather_regions.json
+!weather_ui.js
+!weather_panel.html
+!nas/weather_service.py
+!THIRD_PARTY.md

@@ -33,8 +33,14 @@ def card(data, battery='--', sample=False, expired=False):
         text('学校登录已失效',148,75,276,32,True)
         text('请打开电费看板重新登录',148,119,270,18)
     else:
-        text(data['balance'],132,62,212,48,True)
-        text('元',256,73,36,20,True)
+        if data.get("temperature"):
+            text(data["balance"],91,62,158,46,True)
+            text("元",182,73,22,16,True)
+            text(data["temperature"],244,55,89,24,True)
+            text("室外",244,79,76,13)
+        else:
+            text(data['balance'],132,62,212,48,True)
+            text('元',256,73,36,20,True)
         pen.line((10,93,285,93),fill=0,width=2)
         pen.line((147,101,147,145),fill=0)
         for x,title,value in [(74,'日均电费',data['daily']),(221,'预计可用',data['remaining'])]:
